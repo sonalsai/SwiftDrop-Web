@@ -1,95 +1,105 @@
+/* Arial, measured against Funnel Display so that lines don't move when the font arrives */
+@font-face {
+  font-family: "Funnel Display Fallback";
+  src: local("Arial"), local("ArialMT");
+  font-weight: 100 600;
+  size-adjust: 105.6%;
+  ascent-override: 94.7%;
+  descent-override: 23.7%;
+}
+
+@font-face {
+  font-family: "Funnel Display Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  font-weight: 601 900;
+  size-adjust: 100.4%;
+  ascent-override: 99.6%;
+  descent-override: 24.9%;
+}
+
 :root {
-  /* Modern Color Palette */
-  --primary-blue: #1a73e8;
-  --soft-background: #e8f0fe;
-  --text-dark: #0b1b36;
-  --success-accent: #4be3c1;
-  --background-color: #f8fafb;
+  /* The table the ticket lies on */
+  --primary-blue: #1457d9;
+  --blue-light: #2a6df0;
+  --blue-deep: #0b3fae;
+  /* The ticket: your half is white, their half is mint */
   --white: #ffffff;
-  --border-light: #e1e8ed;
-  --shadow-sm: rgba(26, 115, 232, 0.08);
-  --shadow-md: rgba(26, 115, 232, 0.12);
-  --shadow-lg: rgba(26, 115, 232, 0.16);
+  --success-accent: #4be3c1;
+  --text-dark: #0b1b36;
+  --stamp: #0b2f86;
+  --danger: #8f1230;
 
-  /* Typography */
-  --font-primary: "Inter", "Poppins", "Plus Jakarta Sans", -apple-system,
-    BlinkMacSystemFont, sans-serif;
-  --font-weight-normal: 400;
-  --font-weight-medium: 500;
-  --font-weight-semibold: 600;
-  --font-weight-bold: 700;
-
-  /* Spacing */
-  --spacing-xs: 8px;
-  --spacing-sm: 16px;
-  --spacing-md: 24px;
-  --spacing-lg: 32px;
-  --spacing-xl: 48px;
-
-  /* Border Radius */
-  --radius-sm: 8px;
-  --radius-md: 16px;
-  --radius-lg: 24px;
-
-  /* Transitions */
-  --transition-fast: 0.2s ease-out;
-  --transition-medium: 0.3s ease-out;
+  --font-primary: "Funnel Display Variable", "Funnel Display Fallback", system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
+*,
 *::before,
 *::after {
   box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
 body {
-  font-family: var(--font-primary);
+  min-height: 100vh;
+  overflow-x: clip;
+  background: var(--primary-blue) radial-gradient(90% 70% at 50% 46%, var(--blue-light), #1a5fe0 46%, var(--primary-blue) 72%) no-repeat;
+  color: var(--white);
+  font: 500 1.125rem/1.45 var(--font-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: var(--background-color);
-  color: var(--text-dark);
-  line-height: 1.6;
-  min-height: 100vh;
-  font-weight: var(--font-weight-normal);
 }
 
-html {
-  scroll-behavior: smooth;
-}
-
-img,
-picture,
-video,
-canvas,
 svg {
   display: block;
-  max-width: 100%;
 }
 
 input,
-button,
-textarea,
-select {
+button {
   font: inherit;
 }
 
 button {
-  cursor: pointer;
   border: none;
   background: none;
+  color: inherit;
+  cursor: pointer;
 }
 
 a {
-  text-decoration: none;
   color: inherit;
+  text-decoration: none;
 }
 
-ul,
-ol {
-  list-style: none;
+:focus-visible {
+  outline: 3px solid var(--text-dark);
+  outline-offset: 3px;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 6.2vw, 5.5rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 0.94;
+  text-wrap: balance;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 1ms !important;
+  }
 }

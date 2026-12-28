@@ -15,7 +15,7 @@ client/
 │   │   └── Profile/       # User profile settings
 │   ├── routes/            # Application routing configuration
 │   ├── shared/            # Shared utilities
-│   │   ├── components/    # Reusable UI components (Dialogs, Navbar, etc.)
+│   │   ├── components/    # Reusable UI components (Ticket, CodeForm, Navbar)
 │   │   ├── hooks/         # Custom hooks (useWebRTC)
 │   │   └── webrtc/        # Connection and file transfer logic, with tests
 │   ├── styles/            # Global styles (CSS/SCSS)
@@ -49,7 +49,8 @@ client/
 The application is modularized by feature:
 
 - **Modules**: Each major view (Home, History, Profile) is a self-contained module.
-- **Shared Components**: UI elements like `ReceiveDialog`, `SendDialog`, and `ConnectionArea` are reused to maintain consistency.
+- **Shared Components**: `Ticket` shows every step of a transfer on one claim ticket: your half on the left, the other device's on the right. `CodeForm` takes the 6-character code.
+- **Look**: colours and fonts are CSS variables in `src/styles/index.css`; `src/core/theme.js` gives Material UI the same look.
 - **Layouts**: `MainLayout` provides a persistent structure (Navbar) around the dynamic page content.
 
 ## 🚀 Development

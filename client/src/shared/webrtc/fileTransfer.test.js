@@ -102,6 +102,7 @@ test("delivers a file intact", async () => {
   await sendAndCheck(a, b, randomFile(3 * MB + 17, "photo.jpg"));
   assert.equal(b.incoming.name, "photo.jpg");
   assert.equal(b.incoming.progress, 100);
+  assert.equal(a.outgoing.size, 3 * MB + 17);
 });
 
 test("does not overflow the send queue on a slow link", async () => {

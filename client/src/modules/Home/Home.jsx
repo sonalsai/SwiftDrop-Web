@@ -1,108 +1,73 @@
-import { Alert, Box, Button } from "@mui/material";
+import { Box } from "@mui/material";
 import { useState } from "react";
-import {
-  HeroSection,
-  FileUploadZone,
-  ConnectionArea,
-  ConnectionDialog,
-  WaitingDialog,
-  ReceiveDialog,
-  SendDialog,
-} from "../../shared/components";
+import { Ticket } from "../../shared/components";
 import { useWebRTC } from "../../shared/hooks/useWebRTC";
 
 const Home = () => {
   const [isDragging, setIsDragging] = useState(false);
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [isJoinDialogOpen, setIsJoinDialogOpen] = useState(false);
+  const [file, setFile] = useState(null); // kept after a failure, so it can be sent again
+  const [code, setCode] = useState("");
+  const [isJoining, setIsJoining] = useState(false); // the half that shows an error is the one that was used
+  const [notice, setNotice] = useState(null);
 
-  const {
-    phase,
-    isHost,
-    roomCode,
-    checkCode,
-    error,
-    outgoing,
-    incoming,
-    createRoom,
-    joinRoom,
-    confirmPeer,
-    disconnect,
-    sendFile,
-    acceptFile,
-    closeOutgoing,
-    closeIncoming,
-  } = useWebRTC();
-
+  const connection = useWebRTC();
+  const { phase, error, outgoing, incoming } = connection;
   const isConnected = phase === "connected";
-  const isPairing = phase !== "idle" && !isConnected;
-  // The join dialog also stays up after a failed attempt, to show why and let the user retry.
-  const showJoinDialog = isJoinDialogOpen && !isConnected && !isHost;
+  // A received file that is still on the ticket would hide a new code, but not a second transfer.
+  const canSend = !outgoing && (isConnected || (phase === "idle" && !incoming));
 
-  const handleDragEnter = (e) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
+  // A code works once. After a failed attempt it stays, to correct a typo.
+  if (code && (phase === "verifying" || isConnected)) setCode("");
 
-  const handleDragLeave = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      setSelectedFile(files[0]);
-    }
-  };
-
-  const handleFileSelect = (e) => {
-    const files = e.target.files;
-    if (files.length > 0) {
-      setSelectedFile(files[0]);
-    }
-    e.target.value = "";
-  };
-
-  const handleSendFile = () => {
-    if (!selectedFile) return;
+  const sendFile = (chosen) => {
+    setFile(chosen);
+    setNotice(null);
     if (isConnected) {
-      sendFile(selectedFile);
+      connection.sendFile(chosen);
     } else {
-      setIsJoinDialogOpen(false);
-      createRoom();
+      setIsJoining(false);
+      connection.createRoom();
     }
   };
 
-  const handleConfirmPeer = () => {
-    confirmPeer();
-    sendFile(selectedFile);
+  const handlePick = (chosen) => {
+    if (canSend) sendFile(chosen);
+    else if (phase === "idle" && !outgoing) setFile(chosen); // offered once the ticket is free
   };
 
-  const handleOpenJoinDialog = () => {
-    disconnect();
-    setIsJoinDialogOpen(true);
+  const handleRetry = () => {
+    if (outgoing) connection.closeOutgoing();
+    sendFile(file);
   };
 
-  const handleCloseJoinDialog = () => {
-    disconnect();
-    setIsJoinDialogOpen(false);
+  const handleRemoveFile = () => {
+    setFile(null);
+    setNotice(null);
+    if (error) connection.disconnect(); // clears the error
   };
 
-  const handleDisconnect = () => {
-    disconnect();
-    setIsJoinDialogOpen(false);
+  const handleSendAnother = () => {
+    setFile(null);
+    connection.closeOutgoing();
   };
 
-  const handleCloseSendDialog = () => {
-    // Keep the file selected after a failure so it can be sent again
-    if (outgoing.status === "completed") setSelectedFile(null);
-    closeOutgoing();
+  const handleJoin = (typed) => {
+    setIsJoining(true);
+    setNotice(null);
+    connection.joinRoom(typed);
   };
 
-  const handleDownloadFile = () => {
+  const handleConfirm = () => {
+    connection.confirmPeer();
+    connection.sendFile(file);
+  };
+
+  const handleMismatch = () => {
+    connection.disconnect();
+    setNotice("Stopped. Nothing was sent, and that code no longer works.");
+  };
+
+  const handleDownload = () => {
     const a = document.createElement("a");
     a.href = incoming.url;
     a.download = incoming.name;
@@ -111,107 +76,88 @@ const Home = () => {
     document.body.removeChild(a);
   };
 
+  const handleDragOver = (e) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault(); // without this the browser leaves the page to open the file
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setIsDragging(false);
+  };
+
+  const handleDrop = (e) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files[0]) handlePick(e.dataTransfer.files[0]);
+  };
+
   return (
     <Box
-      sx={{
-        minHeight: "400px",
-        backgroundColor: "var(--background-color)",
-        display: "flex",
-        flexDirection: "column",
-      }}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      sx={{ flex: 1, display: "grid", padding: { xs: "0 16px 20px", md: "8px 16px 28px" } }}
     >
-      <HeroSection
-        title="Fast File Sharing for Everyone"
-        subtitle="A simple way to share your files with anyone, anywhere."
-      />
-
-      <Box sx={{ width: "100%", maxWidth: "1200px", margin: "0 auto", px: 2 }}>
-        {isConnected && (
-          <Alert
-            severity="success"
-            action={
-              <Button color="inherit" size="small" onClick={handleDisconnect}>
-                Disconnect
-              </Button>
-            }
-          >
-            Connected to the other device
-          </Alert>
-        )}
-        {error && !showJoinDialog && (
-          <Alert severity="error" onClose={handleDisconnect}>
-            {error}
-          </Alert>
-        )}
-      </Box>
-
       <Box
         sx={{
-          flex: 1,
-          display: "flex",
-          flexDirection: { xs: "column", md: "row" },
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "16px",
-          maxWidth: "1200px",
-          margin: "0 auto",
           width: "100%",
-          gap: "24px",
+          maxWidth: 1200,
+          margin: { xs: "0 auto", md: "auto" },
+          display: "grid",
+          gap: { xs: "16px", md: "clamp(20px, 3.4vh, 38px)" },
         }}
       >
-        <FileUploadZone
-          isDragging={isDragging}
-          selectedFile={selectedFile}
-          onDragEnter={handleDragEnter}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          onFileSelect={handleFileSelect}
-          onRemoveFile={() => setSelectedFile(null)}
-          onSendFile={handleSendFile}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: { xs: "column", md: "row" },
+            alignItems: { md: "end" },
+            justifyContent: "space-between",
+            gap: { xs: "10px", md: "32px" },
+          }}
+        >
+          <Box component="h1" sx={{ maxWidth: "8.6em" }}>
+            Fast file sharing for everyone
+          </Box>
+          <Box component="p" sx={{ maxWidth: { md: "15.5em" }, fontSize: { xs: "1.0625rem", md: "1.3125rem" } }}>
+            You keep one half. They get the half with the code. The file goes straight across.
+          </Box>
+        </Box>
+
+        <Ticket
+          connection={connection}
+          file={file}
+          code={code}
+          isDragging={isDragging && canSend}
+          sendError={isJoining ? null : error ?? notice}
+          joinError={isJoining ? error : null}
+          onPick={handlePick}
+          onRemoveFile={handleRemoveFile}
+          onSend={handleRetry}
+          onSendAnother={handleSendAnother}
+          onCodeChange={setCode}
+          onJoin={handleJoin}
+          onConfirm={handleConfirm}
+          onMismatch={handleMismatch}
+          onDownload={handleDownload}
         />
 
-        <ConnectionArea onConnect={handleOpenJoinDialog} />
-
-        <ConnectionDialog
-          open={showJoinDialog}
-          onClose={handleCloseJoinDialog}
-          onConnect={joinRoom}
-          loading={isPairing}
-          checkCode={checkCode}
-          error={error}
-        />
-
-        <WaitingDialog
-          open={isHost && isPairing}
-          onClose={disconnect}
-          onConfirm={handleConfirmPeer}
-          phase={phase}
-          code={roomCode}
-          checkCode={checkCode}
-        />
-
-        {incoming && (
-          <ReceiveDialog
-            fileName={incoming.name}
-            fileSize={incoming.size}
-            progress={incoming.progress}
-            status={incoming.status}
-            message={incoming.message}
-            onAccept={acceptFile}
-            onDownload={handleDownloadFile}
-            onClose={closeIncoming}
-          />
-        )}
-
-        {outgoing && (
-          <SendDialog
-            fileName={outgoing.name}
-            progress={outgoing.progress}
-            status={outgoing.status}
-            message={outgoing.message}
-            onClose={handleCloseSendDialog}
-          />
-        )}
+        <Box
+          sx={{
+            position: "relative", // above the ticket's shadow
+            display: "flex",
+            flexDirection: { xs: "column", md: "row" },
+            justifyContent: "space-between",
+            gap: "6px 40px",
+            fontSize: "1.0625rem",
+          }}
+        >
+          <span>Never stored on a server.</span>
+          <span>Encrypted from device to device.</span>
+          <span>Every code works once, for 10 minutes.</span>
+        </Box>
       </Box>
     </Box>
   );

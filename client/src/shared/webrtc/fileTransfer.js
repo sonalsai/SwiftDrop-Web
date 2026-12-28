@@ -144,7 +144,7 @@ export const createFileTransfer = (channel, { onOutgoing, onIncoming }) => {
       if (isActive(outgoing)) return;
       outgoing = { id: ++lastId, file, allSent: false };
       post({ type: "file-offer", id: outgoing.id, filename: file.name, size: file.size });
-      showOutgoing({ name: file.name, status: "waiting", progress: 0 });
+      showOutgoing({ name: file.name, size: file.size, status: "waiting", progress: 0 });
     },
 
     accept() {

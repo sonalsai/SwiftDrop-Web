@@ -152,15 +152,11 @@ client/
 │   │   │   ├── session.js          # Pairing, connection and disconnect
 │   │   │   ├── fileTransfer.js     # File protocol over the data channel
 │   │   │   └── checkCode.js        # Check number shown on both screens
+│   │   ├── format.js               # File sizes and long file names
 │   │   └── components/
 │   │       ├── Navbar/
-│   │       ├── HeroSection/
-│   │       ├── FileUploadZone/     # Drag-drop file upload
-│   │       ├── ConnectionArea/     # Opens the join dialog
-│   │       ├── SendDialog/         # Sender progress dialog
-│   │       ├── ReceiveDialog/      # Receiver progress dialog
-│   │       ├── WaitingDialog/      # Host: code, then check number
-│   │       └── ConnectionDialog/   # Guest: enter code, then check number
+│   │       ├── Ticket/             # Every step of sending and receiving
+│   │       └── CodeForm/           # Guest: type or paste the code
 │   └── styles/
 │       └── index.css               # Global styles
 ├── index.html                      # HTML entry point
@@ -226,24 +222,22 @@ There is one way to end a session: `end()` in `session.js`. Disconnecting, error
 | ------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `phase`                                     | `idle`, `starting`, `waiting`, `connecting`, `verifying` or `connected`                 |
 | `isHost`, `roomCode`, `checkCode`, `error`  | Details of the current connection                                                       |
-| `outgoing`                                  | `null` or `{ name, status, progress, message }`                                         |
+| `outgoing`                                  | `null` or `{ name, size, status, progress, message }`                                    |
 | `incoming`                                  | `null` or `{ name, size, status, progress, message, url }`                              |
 | `createRoom()`, `joinRoom(code)`            | Start a session as host or guest                                                        |
 | `confirmPeer()`, `disconnect()`             | Host accepts the check number; either side hangs up                                     |
 | `sendFile(file)`, `acceptFile()`            | Offer a file; accept an offer                                                           |
-| `closeOutgoing()`, `closeIncoming()`        | Close a transfer's dialog, which also cancels or declines it if it is not finished      |
+| `closeOutgoing()`, `closeIncoming()`        | Clear a transfer from the ticket, which also cancels or declines it if it is not finished |
 
 #### 3. **UI Components**
 
 | Component              | Role                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------- |
-| `Home.jsx`             | Holds the selected file and decides which dialog is open                            |
-| `FileUploadZone.jsx`   | Picks a file by click or drag and drop                                              |
-| `ConnectionArea.jsx`   | Opens the join dialog                                                               |
-| `ConnectionDialog.jsx` | Guest: enter the code, then read out the check number                               |
-| `WaitingDialog.jsx`    | Host: share the code, then confirm the check number                                 |
-| `SendDialog.jsx`       | Outgoing file: waiting, progress, result, cancel                                    |
-| `ReceiveDialog.jsx`    | Incoming file: accept or decline, progress, download, cancel                        |
+| `Home.jsx`             | Holds the chosen file and the typed code, and starts, confirms or stops a session   |
+| `Ticket.jsx`           | Shows the current step. Left half: this device. Right half: the other device        |
+| `CodeForm.jsx`         | Guest: type or paste the code                                                       |
+
+Nothing opens in a dialog. The barcode across both halves is the progress bar. When files go both ways at once, each half shows its own file and progress. The file input stays on the page during every step, because an offer can arrive while the browser's file window is open.
 
 ---
 
@@ -646,7 +640,7 @@ A full room answers `not-found`, the same as a missing one, so guessing codes re
 
 - **Chunk size:** 16 KB, the largest message every browser accepts. Files are read 1 MB at a time.
 - **Send queue:** browsers throw an error once about 16 MB is waiting to be sent. Sending pauses above 4 MB (`QUEUE_HIGH`) and resumes below 1 MB (`QUEUE_LOW`).
-- **Receiver memory:** every 32 MB is moved into a `Blob`, which Chrome can keep on disk. Closing the dialog frees the file. If other browsers struggle with very large files, the next step is writing to the Origin Private File System.
+- **Receiver memory:** every 32 MB is moved into a `Blob`, which Chrome can keep on disk. Closing the transfer frees the file. If other browsers struggle with very large files, the next step is writing to the Origin Private File System.
 
 ---
 
@@ -654,7 +648,7 @@ A full room answers `not-found`, the same as a missing one, so guessing codes re
 
 | Situation                            | What happens                                                                                    |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Wrong, used or expired code          | Message in the dialog, and the user can try again                                               |
+| Wrong, used or expired code          | Message under the code, and the user can try again                                              |
 | Server unreachable                   | "Couldn't reach the SwiftDrop server"                                                           |
 | No direct route between the devices  | Gives up after 30 seconds at most. A TURN server fixes this                                     |
 | Other tab closed or reloaded         | Noticed at once                                                                                 |

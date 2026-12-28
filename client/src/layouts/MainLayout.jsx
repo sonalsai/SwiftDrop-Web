@@ -4,16 +4,9 @@ import { Navbar } from "../shared/components";
 
 const MainLayout = () => {
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        minHeight: "100vh",
-        backgroundColor: "var(--background-color)",
-      }}
-    >
+    <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100svh" }}>
       <Navbar />
-      <Box sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
+      <Box component="main" sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
         <Outlet />
       </Box>
     </Box>
