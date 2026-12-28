@@ -87,10 +87,10 @@ If your database address ends in `firebaseio.com` instead of `firebasedatabase.a
 ## 🚀 Running the Project
 
 ```bash
-./start.sh
+npm run dev
 ```
 
-It installs missing packages first. Open http://localhost:5173, and press `Ctrl+C` to stop. `npm run dev` does the same.
+Open http://localhost:5173, and press `Ctrl+C` to stop.
 
 ## ✅ Tests
 
