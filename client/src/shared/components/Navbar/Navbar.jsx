@@ -1,6 +1,6 @@
-import { Backup } from "@mui/icons-material";
 import { Box } from "@mui/material";
 import { Link, NavLink } from "react-router-dom";
+import logo from "../../../assets/images/logo.svg";
 
 const NAV_ITEMS = [
   { label: "Home", path: "/home" },
@@ -35,7 +35,7 @@ const Navbar = () => {
           letterSpacing: "-0.02em",
         }}
       >
-        <Backup sx={{ color: "var(--success-accent)", fontSize: { xs: 27, md: 32 } }} />
+        <Box component="img" src={logo} alt="" sx={{ height: { xs: 23, md: 28 } }} />
         SwiftDrop
       </Box>
 
