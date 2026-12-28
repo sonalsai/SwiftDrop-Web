@@ -33,9 +33,10 @@
 
 - **Direct P2P File Transfer**: Files transfer directly between browsers
 - **No File Storage**: Files never touch the server (privacy-first)
-- **Room-Based Connections**: 6-digit room codes for easy pairing
+- **Single-Use Codes**: 6-character room codes, retired as soon as two devices connect
+- **Check Number**: The sender confirms who connected before anything is sent
 - **Real-time Progress**: Live transfer progress tracking
-- **Accept/Reject Flow**: Receiver can accept or reject file offers
+- **Accept/Reject Flow**: Receiver can accept or reject file offers, and either side can cancel
 - **Cross-Platform**: Works on any modern browser
 
 ### High-Level Architecture
@@ -64,12 +65,12 @@
 
 ```json
 {
-  "framework": "React 19.2.0",
-  "build_tool": "Vite 7.2.4",
-  "ui_library": "Material-UI 7.3.6",
+  "framework": "React 19.3",
+  "build_tool": "Vite 8.4",
+  "ui_library": "Material UI 9.6",
   "styling": "@emotion/react + @emotion/styled",
-  "routing": "react-router-dom 7.10.1",
-  "core_apis": ["WebRTC API", "WebSocket API", "File API", "FileReader API"]
+  "routing": "react-router-dom 7.18",
+  "core_apis": ["WebRTC API", "WebSocket API", "File API"]
 }
 ```
 
@@ -78,8 +79,8 @@
 ```json
 {
   "runtime": "Node.js",
-  "websocket": "ws 8.18.3",
-  "logging": "pino 10.1.0 + pino-pretty 13.1.3",
+  "websocket": "ws 8.23",
+  "logging": "pino 10.4 (pino-pretty 13.2 in development)",
   "http": "Node.js built-in http module"
 }
 ```
@@ -115,7 +116,7 @@
 │  │  │   ├─ layouts/  │  │         │                         │  │
 │  │  │   ├─ routes/   │  │         │  ┌──────────────────┐   │  │
 │  │  │   └─ styles/   │  │         │  │   Rooms Map      │   │  │
-│  │  └────────────────┘  │         │  │   roomId → Set   │   │  │
+│  │  └────────────────┘  │         │  │   code → members │   │  │
 │  │                      │         │  └──────────────────┘   │  │
 │  └──────────────────────┘         └─────────────────────────┘  │
 │                                                                 │
@@ -143,20 +144,23 @@ client/
 │   │   ├── Home/
 │   │   │   └── Home.jsx            # Main home page
 │   │   ├── Profile/
-│   │   ├── History/
-│   │   └── Sidebar/
+│   │   └── History/
 │   ├── shared/                     # Shared utilities & components
 │   │   ├── hooks/
-│   │   │   └── useWebRTC.js        # ⭐ Core WebRTC logic
+│   │   │   └── useWebRTC.js        # React state for the current session
+│   │   ├── webrtc/                 # ⭐ Core logic, no React
+│   │   │   ├── session.js          # Pairing, connection and disconnect
+│   │   │   ├── fileTransfer.js     # File protocol over the data channel
+│   │   │   └── checkCode.js        # Check number shown on both screens
 │   │   └── components/
 │   │       ├── Navbar/
 │   │       ├── HeroSection/
 │   │       ├── FileUploadZone/     # Drag-drop file upload
-│   │       ├── ConnectionArea/     # Room code display/input
+│   │       ├── ConnectionArea/     # Opens the join dialog
 │   │       ├── SendDialog/         # Sender progress dialog
 │   │       ├── ReceiveDialog/      # Receiver progress dialog
-│   │       ├── WaitingDialog/      # Waiting for peer
-│   │       └── ConnectionDialog/   # Accept/reject file offer
+│   │       ├── WaitingDialog/      # Host: code, then check number
+│   │       └── ConnectionDialog/   # Guest: enter code, then check number
 │   └── styles/
 │       └── index.css               # Global styles
 ├── index.html                      # HTML entry point
@@ -205,107 +209,41 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 );
 ```
 
-#### 2. **Core WebRTC Hook** (`useWebRTC.js`)
+#### 2. **Core logic** (`shared/webrtc/` and `useWebRTC.js`)
 
-The heart of the application. Manages:
+| File              | Responsibility                                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `session.js`      | One connection to one device, from code to disconnect. Owns the WebSocket, the `RTCPeerConnection` and the timeout. Never reused.   |
+| `fileTransfer.js` | Offers, accepts, sends, receives and cancels files over the data channel. Treats everything from the peer as untrusted.             |
+| `checkCode.js`    | Derives the check number from the two certificate fingerprints.                                                                     |
+| `useWebRTC.js`    | Exposes the current session to React and ends it when the page closes.                                                              |
 
-- **WebSocket connection** to signaling server
-- **RTCPeerConnection** lifecycle
-- **Data channel** creation and management
-- **Signaling** (SDP offer/answer exchange)
-- **ICE candidate** gathering and exchange
-- **File transfer** logic (chunking, progress tracking)
+There is one way to end a session: `end()` in `session.js`. Disconnecting, errors, timeouts and closing the tab all go through it, and the next connection starts from a new session.
 
-**Key Responsibilities:**
+`useWebRTC()` returns:
 
-| Function                     | Purpose                                                      |
-| ---------------------------- | ------------------------------------------------------------ |
-| `createRoom()`               | Generate 6-digit room code and join as host                  |
-| `joinRoom(code)`             | Join existing room as guest                                  |
-| `preparePeer(createOffer)`   | Initialize RTCPeerConnection and optionally create SDP offer |
-| `setupDataChannel(channel)`  | Attach event listeners to data channel                       |
-| `sendFile(file)`             | Send file offer and handle chunk-based transfer              |
-| `acceptFile()`               | Receiver accepts incoming file offer                         |
-| `rejectFile()`               | Receiver rejects incoming file offer                         |
-| `handleDataMessage(message)` | Process incoming data channel messages                       |
-
-**State Management:**
-
-```javascript
-const [status, setStatus] = useState("Disconnected"); // Connection status
-const [receivedFile, setReceivedFile] = useState(null); // Completed file blob
-const [progress, setProgress] = useState(0); // Transfer progress (0-100)
-const [isConnected, setIsConnected] = useState(false); // Data channel status
-const [roomCode, setRoomCode] = useState(null); // Current room code
-const [hasPeer, setHasPeer] = useState(false); // Peer connected flag
-const [incomingFileOffer, setIncomingFileOffer] = useState(null); // File offer details
-```
-
-**Refs (Persistent State):**
-
-```javascript
-const ws = useRef(null); // WebSocket connection
-const pc = useRef(null); // RTCPeerConnection
-const dataChannel = useRef(null); // RTCDataChannel
-const isHost = useRef(false); // Is room creator
-const isInitiator = useRef(false); // Initiated WebRTC offer
-const incomingMeta = useRef(null); // Receiving file metadata
-const receiveBuffer = useRef([]); // Chunk buffer for receiving
-const receivedSize = useRef(0); // Bytes received so far
-const iceCandidateQueue = useRef([]); // Queued ICE candidates
-const pendingTransfer = useRef(null); // Pending file transfer callback
-```
+| Value                                       | Meaning                                                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `phase`                                     | `idle`, `starting`, `waiting`, `connecting`, `verifying` or `connected`                 |
+| `isHost`, `roomCode`, `checkCode`, `error`  | Details of the current connection                                                       |
+| `outgoing`                                  | `null` or `{ name, status, progress, message }`                                         |
+| `incoming`                                  | `null` or `{ name, size, status, progress, message, url }`                              |
+| `createRoom()`, `joinRoom(code)`            | Start a session as host or guest                                                        |
+| `confirmPeer()`, `disconnect()`             | Host accepts the check number; either side hangs up                                     |
+| `sendFile(file)`, `acceptFile()`            | Offer a file; accept an offer                                                           |
+| `closeOutgoing()`, `closeIncoming()`        | Close a transfer's dialog, which also cancels or declines it if it is not finished      |
 
 #### 3. **UI Components**
 
-##### **Home.jsx**
-
-Main page integrating all components:
-
-- Hero section with app description
-- File upload zone (drag-drop)
-- Connection area (create/join room)
-- Dialog orchestration
-
-##### **FileUploadZone.jsx**
-
-Drag-and-drop file selection interface:
-
-- Handles file input
-- Validates file selection
-- Triggers `sendFile()` when file selected and connected
-
-##### **ConnectionArea.jsx**
-
-Room code management:
-
-- Display room code (host)
-- Input field to join room (guest)
-- Copy-to-clipboard functionality
-
-##### **ConnectionDialog.jsx**
-
-File offer accept/reject dialog:
-
-- Displays incoming file name and size
-- Accept → calls `acceptFile()`
-- Reject → calls `rejectFile()`
-
-##### **SendDialog.jsx**
-
-Sender-side transfer progress:
-
-- Shows sending progress
-- Displays file name and size
-- Real-time percentage updates
-
-##### **ReceiveDialog.jsx**
-
-Receiver-side transfer progress:
-
-- Shows receiving progress
-- Download button when complete
-- Triggers blob download
+| Component              | Role                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `Home.jsx`             | Holds the selected file and decides which dialog is open                            |
+| `FileUploadZone.jsx`   | Picks a file by click or drag and drop                                              |
+| `ConnectionArea.jsx`   | Opens the join dialog                                                               |
+| `ConnectionDialog.jsx` | Guest: enter the code, then read out the check number                               |
+| `WaitingDialog.jsx`    | Host: share the code, then confirm the check number                                 |
+| `SendDialog.jsx`       | Outgoing file: waiting, progress, result, cancel                                    |
+| `ReceiveDialog.jsx`    | Incoming file: accept or decline, progress, download, cancel                        |
 
 ---
 
@@ -323,107 +261,36 @@ The server is a **lightweight signaling server** that:
 4. ❌ **Does NOT** handle file transfers
 5. ❌ **Does NOT** store any file data
 
-#### Architecture
+#### State
 
 ```javascript
-const http = require("http");
-const WebSocket = require("ws");
-const pino = require("pino");
-
-// HTTP Server (for health checks)
-const server = http.createServer((req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  if (req.url === "/") {
-    res.end("Signaling Server Running");
-  }
-});
-
-// WebSocket Server
-const wss = new WebSocket.Server({ server });
-
-// Room Management
-const rooms = new Map(); // roomId -> Set(WebSocket connections)
+rooms; // code -> { members: [host, guest?], timer }
+clients; // IP address -> { open, failedJoins, windowEnds }
 ```
 
-#### Data Structures
+Both live in memory, so run a single instance. Several instances would need shared storage.
 
-**Rooms Map:**
+#### Lifecycle of a room
 
-```javascript
-rooms = Map {
-  "ABC123" => Set {
-    ws1 (host),
-    ws2 (guest)
-  },
-  "XYZ789" => Set {
-    ws3 (host)
-  }
-}
-```
+1. The host sends `create`. The server picks an unused random code and starts a 10-minute timer.
+2. A guest sends `join` with the code. The room is now full, and both sides get `iceServers`.
+3. The server relays `offer`, `answer` and `ice` between the two members only.
+4. When either side leaves, the room is deleted and the other side gets `peer-left`. Clients leave as soon as the data channel opens, so a used code is dead within moments.
 
-**Each WebSocket Connection:**
+#### Limits
 
-```javascript
-ws.room = "ABC123"; // Attached room ID
-```
+| Limit                           | Default    | When exceeded                      |
+| ------------------------------- | ---------- | ---------------------------------- |
+| Message size                    | 64 KB      | Connection closed (1009)           |
+| Messages per connection         | 200        | Connection closed (1008)           |
+| Malformed or unknown message    | none       | Connection closed (1008)           |
+| Open connections per IP address | 30         | HTTP 429                           |
+| Open connections in total       | 5000       | HTTP 429                           |
+| Wrong codes per IP address      | 10 / min   | `rate-limited` error               |
+| Unused code                     | 10 minutes | `expired` error, connection closed |
+| No reply to a ping              | 30 seconds | Connection dropped                 |
 
-#### Message Handling
-
-**Incoming Message Types:**
-
-| Message Type | Purpose           | Action                                     |
-| ------------ | ----------------- | ------------------------------------------ |
-| `join`       | Join a room       | Add client to room, broadcast member count |
-| `offer`      | WebRTC SDP offer  | Relay to peer in same room                 |
-| `answer`     | WebRTC SDP answer | Relay to peer in same room                 |
-| `ice`        | ICE candidate     | Relay to peer in same room                 |
-
-**Outgoing Message Types:**
-
-| Message Type | Purpose               | Payload             |
-| ------------ | --------------------- | ------------------- |
-| `members`    | Member count update   | `{ count: number }` |
-| `offer`      | Relayed SDP offer     | `{ type, sdp }`     |
-| `answer`     | Relayed SDP answer    | `{ type, sdp }`     |
-| `ice`        | Relayed ICE candidate | `RTCIceCandidate`   |
-
-#### Core Functions
-
-```javascript
-// Broadcast message to all clients in a room (except sender)
-function broadcastToRoom(room, message, exceptWs) {
-  const data = JSON.stringify(message);
-  for (const client of rooms.get(room)) {
-    if (client !== exceptWs && client.readyState === WebSocket.OPEN) {
-      client.send(data);
-    }
-  }
-}
-```
-
-#### Connection Lifecycle
-
-```
-Client Connects
-      ↓
-ws.on("connection")
-      ↓
-Receive "join" message
-      ↓
-Add to room Map
-      ↓
-Broadcast "members" count
-      ↓
-Relay offer/answer/ice
-      ↓
-Client Disconnects
-      ↓
-ws.on("close")
-      ↓
-Remove from room
-      ↓
-Delete room if empty
-```
+They are set in `DEFAULTS` in `server/index.js`. An IPv6 /64 network counts as one address.
 
 ---
 
@@ -440,9 +307,7 @@ Delete room if empty
 The main WebRTC interface representing a connection between peers.
 
 ```javascript
-pc.current = new RTCPeerConnection({
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-});
+pc = new RTCPeerConnection({ iceServers }); // iceServers comes from the signaling server
 ```
 
 **Configuration:**
@@ -478,13 +343,11 @@ Bidirectional data channel for arbitrary data (files, messages, etc.)
 
 ```javascript
 // Sender creates
-dataChannel.current = pc.current.createDataChannel("file", {
-  ordered: true, // Guarantee in-order delivery
-});
+channel = pc.createDataChannel("file"); // ordered and reliable by default
 
 // Receiver receives via ondatachannel
-pc.current.ondatachannel = (event) => {
-  dataChannel.current = event.channel;
+pc.ondatachannel = (event) => {
+  channel = event.channel;
 };
 ```
 
@@ -526,57 +389,7 @@ channel.send(arrayBuffer); // Binary (file chunks)
 
 **WebSocket** provides full-duplex communication channel over a single TCP connection.
 
-#### Client-Side Usage
-
-```javascript
-ws.current = new WebSocket("wss://signaling.example.com");
-
-ws.current.onopen = () => {
-  ws.current.send(JSON.stringify({ type: "join", room: "ABC123" }));
-};
-
-ws.current.onmessage = (event) => {
-  const message = JSON.parse(event.data);
-  // Handle offer, answer, ice, members
-};
-
-ws.current.onclose = () => {
-  console.log("WebSocket closed");
-};
-
-ws.current.onerror = (error) => {
-  console.error("WebSocket error:", error);
-};
-```
-
-#### Server-Side Usage
-
-```javascript
-const wss = new WebSocket.Server({ server });
-
-wss.on("connection", (ws, request) => {
-  ws.on("message", (data) => {
-    const message = JSON.parse(data);
-    // Handle and relay messages
-  });
-
-  ws.on("close", () => {
-    // Clean up room membership
-  });
-});
-```
-
-#### Message Format
-
-All messages are JSON:
-
-```javascript
-{
-    type: "join" | "offer" | "answer" | "ice" | "members",
-    room: "ABC123",        // Optional: room ID
-    payload: { ... }       // Optional: message data
-}
-```
+SwiftDrop uses it only to pair two browsers. The client opens it in `session.js` and closes it as soon as the data channel is open. All messages are JSON and are listed under [Message Flow & Signaling](#message-flow--signaling).
 
 ---
 
@@ -676,7 +489,7 @@ STUN ──► Browser
 }
 ```
 
-⚠️ **Note**: SwiftDrop currently uses only STUN. TURN would require a paid service or self-hosting.
+⚠️ **Note**: SwiftDrop uses only STUN until you provide a TURN server, either hosted or self-hosted. Set `TURN_URLS` and `TURN_SECRET` on the signaling server, which then gives each pair credentials that expire after 6 hours. This is the scheme behind coturn's `use-auth-secret` option. Never put fixed TURN credentials in the client: anyone could copy them from the page.
 
 ---
 
@@ -731,264 +544,43 @@ Sender                           Receiver
 
 ### Connection Establishment
 
-#### Phase 1: Room Creation/Joining
-
-**Host (Sender) Flow:**
-
 ```
-1. Click "Create Room"
-   └─ generateRoomCode() → "ABC123"
-   └─ setRoomCode("ABC123")
-   └─ joinRoom("ABC123", isCreator=true)
-
-2. WebSocket connects
-   └─ ws.onopen fires
-   └─ send { type: "join", room: "ABC123" }
-
-3. Server responds
-   └─ { type: "members", payload: { count: 1 } }
-   └─ Display "Waiting for peer..."
-```
-
-**Guest (Receiver) Flow:**
-
-```
-1. Enter room code "ABC123"
-   └─ joinRoom("ABC123", isCreator=false)
-
-2. WebSocket connects
-   └─ ws.onopen fires
-   └─ send { type: "join", room: "ABC123" }
-
-3. Server responds to BOTH clients
-   └─ { type: "members", payload: { count: 2 } }
+HOST (sender)                  SIGNALING SERVER                GUEST (receiver)
+     │                                │                               │
+     ├─ create ──────────────────────►│                               │
+     │◄───────────── created { room } ┤                               │
+     │  shows the code                │                               │
+     │                                │◄────────────── join { room } ─┤
+     │◄── peer-joined { iceServers } ─┼─ joined { iceServers } ──────►│
+     │                                │                               │
+     ├─ offer ────────────────────────┼──────────────────────────────►│
+     │◄───────────────────────────────┼────────────────────── answer ─┤
+     │◄─ ice ─────────────────────────┼───────────────────────── ice ►│
+     │                                │                               │
+     │◄══════════════ data channel open (direct, encrypted) ═════════►│
+     ├─ closes WebSocket              │              closes WebSocket ┤
+     │                                                                │
+     │  both screens show the same check number                       │
+     ├─ "It matches" ═══════════════ verified ═══════════════════════►│
 ```
 
-#### Phase 2: WebRTC Handshake
-
-```
-HOST (Initiator)                           GUEST (Answerer)
-      │                                          │
-      ├─ Receive members: 2                      ├─ Receive members: 2
-      ├─ isHost = true → Initiate                │
-      │                                          │
-      ├─ preparePeer(createOffer=true)           │
-      │   ├─ new RTCPeerConnection()             │
-      │   ├─ createDataChannel("file")           │
-      │   ├─ createOffer()                       │
-      │   ├─ setLocalDescription(offer)          │
-      │   └─ onicecandidate starts               │
-      │                                          │
-      ├─ ws.send({type:"offer", payload:offer})─►│
-      │                                          ├─ Receive offer
-      │                                          ├─ preparePeer(createOffer=false)
-      │                                          │   └─ new RTCPeerConnection()
-      │                                          ├─ setRemoteDescription(offer)
-      │                                          ├─ createAnswer()
-      │                                          ├─ setLocalDescription(answer)
-      │                                          └─ onicecandidate starts
-      │                                          │
-      │◄─ws.send({type:"answer",payload:answer})┤
-      │                                          │
-      ├─ setRemoteDescription(answer)            │
-      │                                          │
-      ├─ onicecandidate fires                    │
-      │   └─ ws.send({type:"ice",payload:cand})  │
-      │        (via signaling server) ──────────►├─ addIceCandidate(cand)
-      │                                          │
-      │                                          ├─ onicecandidate fires
-      │                                          │   └─ ws.send({type:"ice",payload:cand})
-      │        (via signaling server) ◄──────────┤
-      ├─ addIceCandidate(cand)                   │
-      │                                          │
-      │                                          ├─ ondatachannel fires
-      │                                          ├─ dataChannel received
-      │                                          ├─ setupDataChannel()
-      │                                          ├─ channel.onopen fires
-      │                                          └─ setIsConnected(true)
-      │                                          │
-      ├─ channel.onopen fires                    │
-      ├─ setIsConnected(true)                    │
-      │                                          │
-      └─ ✅ Data Channel Open ✅ ────────────────┘
-```
-
-#### Phase 3: ICE Candidate Exchange
-
-```
-As soon as setLocalDescription() is called on each side:
-
-Peer A                          Signaling Server                     Peer B
-  │                                    │                                 │
-  ├─ onicecandidate ───────────────────┼──► broadcast ──────────────────►│
-  │   (host candidate)                 │                                 ├─ addIceCandidate()
-  │                                    │                                 │
-  ├─ onicecandidate ───────────────────┼──► broadcast ──────────────────►│
-  │   (srflx candidate via STUN)       │                                 ├─ addIceCandidate()
-  │                                    │                                 │
-  │                                    │                                 ├─ onicecandidate
-  │                                    │◄────────────────────────────────┤   └─ send({type:"ice"})
-  │                                    │   (host candidate)              │
-  │◄───────────────────────broadcast───┤                                 │
-  ├─ addIceCandidate()                 │                                 │
-  │                                    │                                 │
-  │                                    │                                 ├─ onicecandidate
-  │                                    │◄────────────────────────────────┤   └─ send({type:"ice"})
-  │                                    │   (srflx candidate)             │
-  │◄───────────────────────broadcast───┤                                 │
-  ├─ addIceCandidate()                 │                                 │
-  │                                    │                                 │
-  ├─ onicecandidate(null) ─────────────┼─────────────────────────────────│
-  │   (gathering complete)             │                                 │
-  │                                    │                                 │
-  │                                    │                                 ├─ onicecandidate(null)
-  │                                    │                                 │   (gathering complete)
-  │                                    │                                 │
-  └─ ICE negotiation completes ────────────────────────────────────────► │
-      Connection established!
-```
-
----
+If the data channel is not open within 30 seconds, both sides give up and say so.
 
 ### File Transfer Process
 
-#### Phase 1: File Offer (Sender Initiates)
-
 ```
-SENDER                                                  RECEIVER
-  │                                                         │
-  ├─ User selects file (via drag-drop or click)            │
-  ├─ sendFile(file) called                                 │
-  │   └─ Check: dataChannel.readyState === "open" ✓        │
-  │                                                         │
-  ├─ Send file offer ──────────────────────────────────────►│
-  │   dataChannel.send(JSON.stringify({                    ├─ channel.onmessage
-  │     type: "file-offer",                                │   └─ Parse JSON
-  │     filename: "document.pdf",                          │   └─ incomingFileOffer set
-  │     size: 1048576                                      │
-  │   }))                                                  ├─ Display ConnectionDialog
-  │                                                         │   ┌─────────────────────┐
-  ├─ Store pending transfer                                │   │ Accept file?        │
-  │   pendingTransfer.current = { start: startTransfer }   │   │ document.pdf (1 MB) │
-  │                                                         │   │ [Accept] [Reject]   │
-  ├─ Wait for response...                                  │   └─────────────────────┘
-  │                                                         │
+SENDER                                                          RECEIVER
+  ├─ file-offer { id, filename, size } ════════════════════════════►│  asks the user
+  │◄═════════════════════════════════════════ file-accept { id } ═══┤
+  ├─ binary chunks of 16 KB ═══════════════════════════════════════►│
+  ├─ file-done { id } ═════════════════════════════════════════════►│  checks the size
+  │◄═══════════════════════════════════════ file-received { id } ═══┤  offers the download
+  │  shows "File Sent!"                                             │
 ```
 
-#### Phase 2: Accept/Reject
-
-**If Receiver ACCEPTS:**
-
-```
-RECEIVER                                                  SENDER
-  │                                                         │
-  ├─ User clicks "Accept"                                  │
-  ├─ acceptFile() called                                   │
-  │                                                         │
-  ├─ Send acceptance ──────────────────────────────────────►│
-  │   dataChannel.send(JSON.stringify({                    ├─ channel.onmessage
-  │     type: "file-accept"                                │   └─ Parse JSON
-  │   }))                                                  │   └─ type === "file-accept"
-  │                                                         │
-  ├─ Reset receive buffers                                 ├─ Execute pendingTransfer.start()
-  │   receiveBuffer = []                                   │   └─ Begin file transfer
-  │   receivedSize = 0                                     │
-  │                                                         │
-  ├─ Wait for data...                                      │
-```
-
-**If Receiver REJECTS:**
-
-```
-RECEIVER                                                  SENDER
-  │                                                         │
-  ├─ User clicks "Reject"                                  │
-  ├─ rejectFile() called                                   │
-  │                                                         │
-  ├─ Send rejection ───────────────────────────────────────►│
-  │   dataChannel.send(JSON.stringify({                    ├─ channel.onmessage
-  │     type: "file-reject"                                │   └─ type === "file-reject"
-  │   }))                                                  │   └─ Cancel transfer
-  │                                                         │   └─ Clear pendingTransfer
-  ├─ Clear offer dialog                                    │
-  │                                                         ├─ setStatus("File rejected")
-  │                                                         │
-  └─ Transfer cancelled                                    └─ Transfer cancelled
-```
-
-#### Phase 3: File Transfer (After Accept)
-
-```
-CHUNK_SIZE = 16 KB (16384 bytes)
-
-SENDER                                                  RECEIVER
-  │                                                         │
-  ├─ Send file metadata header ────────────────────────────►│
-  │   dataChannel.send(JSON.stringify({                    ├─ channel.onmessage (string)
-  │     filename: "document.pdf",                          │   └─ incomingMeta.current = metadata
-  │     size: 1048576                                      │   └─ setStatus("Receiving...")
-  │   }))                                                  │
-  │                                                         │
-  ├─ Start chunked transfer                                │
-  │   ┌─────────────────────────┐                          │
-  │   │ file.slice(0, 16384)    │                          │
-  │   │ reader.readAsArrayBuffer│                          │
-  │   └─────────────────────────┘                          │
-  │                                                         │
-  ├─ Send chunk 1 (bytes 0-16383) ─────────────────────────►│
-  │   dataChannel.send(arrayBuffer)                        ├─ channel.onmessage (ArrayBuffer)
-  │                                                         │   └─ receiveBuffer.push(chunk)
-  │                                                         │   └─ receivedSize += 16384
-  ├─ setProgress(1%)                                       │   └─ setProgress(1%)
-  │                                                         │
-  ├─ Send chunk 2 (bytes 16384-32767) ─────────────────────►│
-  │   dataChannel.send(arrayBuffer)                        ├─ receiveBuffer.push(chunk)
-  │                                                         │   └─ setProgress(3%)
-  ├─ setProgress(3%)                                       │
-  │                                                         │
-  ├─ Send chunk 3... ───────────────────────────────────────►│
-  ├─ Send chunk 4... ───────────────────────────────────────►│
-  │   ...continuing...                                     │   ...receiving...
-  ├─ setProgress(50%)                                      │   └─ setProgress(50%)
-  │   ...continuing...                                     │   ...receiving...
-  ├─ setProgress(99%)                                      │   └─ setProgress(99%)
-  │                                                         │
-  ├─ Send final chunk (bytes N-1048576) ───────────────────►│
-  │                                                         │   └─ receiveBuffer.push(chunk)
-  │                                                         │   └─ receivedSize = 1048576
-  ├─ Send completion signal ───────────────────────────────►│
-  │   dataChannel.send(JSON.stringify({ done: true }))     ├─ channel.onmessage (string)
-  │                                                         │   └─ Parse { done: true }
-  ├─ setProgress(100%)                                     │   └─ Finalize file
-  ├─ setStatus("File sent")                                │       ├─ blob = new Blob(receiveBuffer)
-  │                                                         │       ├─ url = URL.createObjectURL(blob)
-  │                                                         │       ├─ setReceivedFile({ name, url })
-  │                                                         │       ├─ setProgress(100%)
-  │                                                         │       └─ setStatus("File received")
-  │                                                         │
-  └─ ✅ Transfer Complete                                   └─ ✅ Show download button
-```
-
-#### Phase 4: File Download (Receiver)
-
-```
-RECEIVER (Browser)
-  │
-  ├─ Click "Download" button
-  │   └─ receivedFile.url = "blob:http://..."
-  │
-  ├─ Create temporary <a> element
-  │   const link = document.createElement('a')
-  │   link.href = receivedFile.url
-  │   link.download = receivedFile.name
-  │   link.click()
-  │
-  ├─ Browser triggers download
-  │   └─ File saved to Downloads folder
-  │
-  └─ Optionally: URL.revokeObjectURL(url)
-      └─ Free memory
-```
+- Either side can stop at any point: the sender with `file-cancel`, the receiver with `file-reject`.
+- A device handles one incoming file at a time. An offer that arrives while another is still open is rejected with `busy: true`.
+- Both devices can send over the same connection.
 
 ---
 
@@ -996,609 +588,80 @@ RECEIVER (Browser)
 
 ### Signaling Messages (via WebSocket)
 
-#### Join Room
+| Message       | Direction                | Fields                                                  |
+| ------------- | ------------------------ | ------------------------------------------------------- |
+| `create`      | Host → server            |                                                         |
+| `created`     | Server → host            | `room`                                                  |
+| `join`        | Guest → server           | `room`                                                  |
+| `joined`      | Server → guest           | `iceServers`                                            |
+| `peer-joined` | Server → host            | `iceServers`                                            |
+| `offer`       | Host → guest, relayed    | `payload`: session description                          |
+| `answer`      | Guest → host, relayed    | `payload`: session description                          |
+| `ice`         | Both ways, relayed       | `payload`: ICE candidate                                |
+| `peer-left`   | Server → remaining peer  |                                                         |
+| `error`       | Server → client          | `error`: `not-found`, `rate-limited` or `expired`       |
 
-```javascript
-// Client → Server
-{
-    type: "join",
-    room: "ABC123"
-}
-
-// Server → All clients in room
-{
-    type: "members",
-    payload: { count: 2 }
-}
-```
-
-#### WebRTC Signaling
-
-**Offer (Host → Server → Guest)**
-
-```javascript
-{
-    type: "offer",
-    payload: {
-        type: "offer",
-        sdp: "v=0\r\no=- 123...\r\n..."
-    }
-}
-```
-
-**Answer (Guest → Server → Host)**
-
-```javascript
-{
-    type: "answer",
-    payload: {
-        type: "answer",
-        sdp: "v=0\r\no=- 456...\r\n..."
-    }
-}
-```
-
-**ICE Candidate (Both → Server → Other)**
-
-```javascript
-{
-    type: "ice",
-    payload: {
-        candidate: "candidate:1 1 UDP 2130706431 192.168.1.5 54321 typ host",
-        sdpMid: "0",
-        sdpMLineIndex: 0
-    }
-}
-```
+A full room answers `not-found`, the same as a missing one, so guessing codes reveals nothing.
 
 ### Data Channel Messages (Direct P2P)
 
-#### File Offer
-
-```javascript
-{
-    type: "file-offer",
-    filename: "document.pdf",
-    size: 1048576
-}
-```
-
-#### File Accept/Reject
-
-```javascript
-{
-  type: "file-accept";
-}
-{
-  type: "file-reject";
-}
-```
-
-#### File Metadata Header
-
-```javascript
-{
-    filename: "document.pdf",
-    size: 1048576
-}
-```
-
-#### File Chunk
-
-```javascript
-// ArrayBuffer (binary data)
-[binary data bytes...]
-```
-
-#### Transfer Complete
-
-```javascript
-{
-  done: true;
-}
-```
-
----
-
-## Data Structures
-
-### Client State
-
-```typescript
-// WebRTC Hook State
-interface WebRTCState {
-  status: string; // Current status message
-  receivedFile: {
-    // Received file ready for download
-    name: string;
-    url: string; // Blob URL
-  } | null;
-  progress: number; // 0-100 transfer progress
-  isConnected: boolean; // Data channel connected
-  roomCode: string | null; // Current room code
-  hasPeer: boolean; // Peer joined room
-  incomingFileOffer: {
-    // Incoming file offer details
-    filename: string;
-    size: number;
-  } | null;
-}
-
-// Refs (Persistent)
-interface WebRTCRefs {
-  ws: WebSocket | null; // Signaling WebSocket
-  pc: RTCPeerConnection | null; // Peer connection
-  dataChannel: RTCDataChannel | null; // Data channel
-  isHost: boolean; // Room creator
-  isInitiator: boolean; // WebRTC offer creator
-  incomingMeta: {
-    // Receiving file metadata
-    filename: string;
-    size: number;
-  } | null;
-  receiveBuffer: ArrayBuffer[]; // Chunk buffer
-  receivedSize: number; // Bytes received
-  iceCandidateQueue: RTCIceCandidate[]; // Queued candidates
-  pendingTransfer: {
-    // Pending file send
-    start: () => void;
-  } | null;
-}
-```
-
-### Server State
-
-```typescript
-// Room Management
-interface RoomMap {
-  [roomId: string]: Set<WebSocket>;
-}
-
-// WebSocket Extension
-interface ExtendedWebSocket extends WebSocket {
-  room?: string; // Attached room ID
-}
-```
+| Message         | Direction          | Fields                               |
+| --------------- | ------------------ | ------------------------------------ |
+| `verified`      | Host → guest       | Sent as plain text, once             |
+| `file-offer`    | Sender → receiver  | `id`, `filename`, `size`             |
+| `file-accept`   | Receiver → sender  | `id`                                 |
+| `file-reject`   | Receiver → sender  | `id`, optionally `busy`              |
+| chunk           | Sender → receiver  | Binary, up to 16 KB                  |
+| `file-done`     | Sender → receiver  | `id`                                 |
+| `file-received` | Receiver → sender  | `id`                                 |
+| `file-cancel`   | Sender → receiver  | `id`                                 |
 
 ---
 
 ## Security & Privacy
 
-### Data Privacy
+### What protects a transfer
 
-✅ **Files NEVER touch the server**
+| Risk                                     | Protection                                                                                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server reads files                       | Files go directly between browsers, encrypted with DTLS                                                                                      |
+| Someone guesses a code                   | Random single-use codes that expire, limits on wrong guesses, and the check number: the sender must confirm it before anything is sent       |
+| A third person joins                     | Rooms hold two clients. Others are told the code doesn't exist                                                                               |
+| Peer pushes unwanted data                | Data is ignored unless the user accepted that file. Transfers that are too long or too short are discarded                                   |
+| Disguised file names                     | Path separators, control characters and text-direction overrides are replaced                                                                |
+| Malformed messages or floods             | Invalid clients are dropped without affecting others. See [Limits](#limits)                                                                  |
+| Other websites using the server          | `ALLOWED_ORIGINS`                                                                                                                            |
+| Script injection, framing                | Content Security Policy and related headers in `client/vercel.json`                                                                          |
 
-- All file data travels directly between browsers via WebRTC data channel
-- Server only relays small signaling messages (SDP, ICE)
-- End-to-end transfer
+### What it does not protect against
 
-✅ **DTLS Encryption**
-
-- All WebRTC connections use DTLS (Datagram Transport Layer Security)
-- Encryption is mandatory and automatic
-- Keys exchanged via fingerprints in SDP
-
-✅ **No File Storage**
-
-- Sender: File read directly from user's filesystem
-- Receiver: File stored as in-memory Blob, then downloaded
-- No persistence on either side
-
-### Connection Security
-
-⚠️ **WebSocket Security**
-
-- Currently uses plain WebSocket in dev
-- Production: Should use WSS (WebSocket Secure) with TLS
-- Signaling messages not encrypted (but contain no file data)
-
-⚠️ **Room Code Security**
-
-- 6-digit alphanumeric codes (36^6 = 2.1 billion combinations)
-- No password protection
-- Anyone with code can join room
-- Mitigation: Codes expire when room closes
-
-⚠️ **STUN Server Privacy**
-
-- STUN servers see your public IP address
-- Using Google's STUN (third-party)
-- Alternative: Self-host STUN server
-
-### Threat Model
-
-**Protected Against:**
-
-- ✅ Server snooping (files never reach server)
-- ✅ Man-in-the-middle (DTLS encryption)
-- ✅ Replay attacks (ephemeral connections)
-
-**Vulnerable To:**
-
-- ⚠️ Room code interception (no authentication)
-- ⚠️ Malicious file content (no validation)
-- ⚠️ Denial of service (no rate limiting)
-
-### Recommendations
-
-1. **Use WSS in production** (`wss://` instead of `ws://`)
-2. **Add room passwords** (optional authentication layer)
-3. **Implement file type validation** (block executables, scripts)
-4. **Add rate limiting** on signaling server
-5. **Use self-hosted STUN/TURN** servers
-6. **Implement connection timeout** (auto-close stale rooms)
+- **A malicious signaling server.** It could place itself between the two devices. The six-digit check number is too short to reliably expose a determined attacker who controls the server.
+- **Harmful files.** Contents are not scanned. Only accept files from people you trust.
+- **Exposed IP addresses.** Direct connections reveal each device's IP address to the other, and to the STUN server.
+- **Distributed attacks.** Limits apply per IP address, so large attacks need protection from the hosting provider.
 
 ---
 
 ## Performance Considerations
 
-### File Transfer Optimization
-
-#### Chunk Size
-
-```javascript
-const CHUNK_SIZE = 16 * 1024; // 16 KB
-```
-
-**Why 16 KB?**
-
-- WebRTC data channel default max message size: ~256 KB
-- Smaller chunks: More overhead, but better progress granularity
-- Larger chunks: Less overhead, but risk exceeding limits
-- 16 KB: Good balance for most scenarios
-
-**Optimization Options:**
-
-```javascript
-// High-throughput, less granular progress
-const CHUNK_SIZE = 64 * 1024; // 64 KB
-
-// Lower throughput, very granular progress
-const CHUNK_SIZE = 8 * 1024; // 8 KB
-```
-
-#### Buffer Management
-
-**Sender-Side Buffering:**
-
-```javascript
-// Monitor bufferedAmount to avoid overwhelming channel
-if (dataChannel.bufferedAmount > 16 * 1024 * 1024) {
-  // 16 MB
-  // Pause sending until buffer drains
-  setTimeout(() => readNextChunk(), 100);
-}
-```
-
-**Receiver-Side Buffering:**
-
-```javascript
-// receiveBuffer holds all chunks in memory
-// For very large files (>1 GB), consider streaming to disk
-receiveBuffer.current.push(arrayBuffer);
-```
-
-### Connection Performance
-
-#### ICE Candidate Strategy
-
-**Current: All Candidates**
-
-```javascript
-// Send every ICE candidate immediately
-pc.onicecandidate = (e) => {
-  if (e.candidate) {
-    ws.send(JSON.stringify({ type: "ice", payload: e.candidate }));
-  }
-};
-```
-
-**Alternative: Trickle ICE**
-Already implemented! Candidates sent as discovered.
-
-**Optimization: Gather All First**
-
-```javascript
-// Wait for gathering complete, then send all
-const candidates = [];
-pc.onicecandidate = (e) => {
-  if (e.candidate) {
-    candidates.push(e.candidate);
-  } else {
-    // Gathering complete, send all
-    ws.send(JSON.stringify({ type: "ice", payload: candidates }));
-  }
-};
-```
-
-#### Connection Timeout
-
-**Add timeout for stale connections:**
-
-```javascript
-const CONNECTION_TIMEOUT = 30000; // 30 seconds
-
-const timeout = setTimeout(() => {
-  if (pc.connectionState !== "connected") {
-    setStatus("Connection timeout");
-    cleanup();
-  }
-}, CONNECTION_TIMEOUT);
-
-pc.onconnectionstatechange = () => {
-  if (pc.connectionState === "connected") {
-    clearTimeout(timeout);
-  }
-};
-```
-
-### Server Performance
-
-#### Room Cleanup
-
-**Current:**
-
-- Rooms deleted when empty
-- Connections closed on disconnect
-
-**Optimization:**
-
-- Add room expiration (e.g., 1 hour)
-- Periodic cleanup of stale rooms
-
-```javascript
-setInterval(() => {
-  const now = Date.now();
-  for (const [roomId, room] of rooms.entries()) {
-    if (now - room.createdAt > 3600000) {
-      // 1 hour
-      // Close all connections
-      for (const ws of room.clients) {
-        ws.close();
-      }
-      rooms.delete(roomId);
-    }
-  }
-}, 300000); // Check every 5 minutes
-```
-
-#### Message Rate Limiting
-
-**Prevent flooding:**
-
-```javascript
-const MESSAGE_RATE_LIMIT = 100; // messages per second
-const clientRates = new Map();
-
-ws.on("message", (data) => {
-  const now = Date.now();
-  const rate = clientRates.get(ws) || { count: 0, window: now };
-
-  if (now - rate.window > 1000) {
-    rate.count = 0;
-    rate.window = now;
-  }
-
-  rate.count++;
-
-  if (rate.count > MESSAGE_RATE_LIMIT) {
-    ws.close(1008, "Rate limit exceeded");
-    return;
-  }
-
-  clientRates.set(ws, rate);
-
-  // Process message...
-});
-```
-
-### Memory Management
-
-#### Blob URL Cleanup
-
-**Important:** Revoke Blob URLs to free memory
-
-```javascript
-// After download
-URL.revokeObjectURL(receivedFile.url);
-setReceivedFile(null);
-```
-
-#### Large File Handling
-
-**For files >1 GB, consider:**
-
-1. **Streaming to IndexedDB** (browser storage)
-2. **Service Worker** (background processing)
-3. **Chunked downloads** (download as you receive)
-
-```javascript
-// Example: Stream to IndexedDB
-const db = await openIndexedDB();
-const transaction = db.transaction("files", "readwrite");
-const store = transaction.objectStore("files");
-
-channel.onmessage = (evt) => {
-  if (evt.data instanceof ArrayBuffer) {
-    store.add({ chunk: evt.data, order: chunkIndex++ });
-  }
-};
-```
+- **Chunk size:** 16 KB, the largest message every browser accepts. Files are read 1 MB at a time.
+- **Send queue:** browsers throw an error once about 16 MB is waiting to be sent. Sending pauses above 4 MB (`QUEUE_HIGH`) and resumes below 1 MB (`QUEUE_LOW`).
+- **Receiver memory:** every 32 MB is moved into a `Blob`, which Chrome can keep on disk. Closing the dialog frees the file. If other browsers struggle with very large files, the next step is writing to the Origin Private File System.
 
 ---
 
 ## Error Handling
 
-### Client-Side Errors
-
-#### WebSocket Errors
-
-```javascript
-ws.onerror = (error) => {
-  console.error("WebSocket error:", error);
-  setStatus("Connection error");
-  // Attempt reconnection
-  setTimeout(() => reconnect(), 5000);
-};
-
-ws.onclose = (event) => {
-  if (event.code !== 1000) {
-    // Not normal closure
-    console.error("WebSocket closed unexpectedly:", event.code, event.reason);
-    setStatus("Disconnected");
-  }
-};
-```
-
-**WebSocket Close Codes:**
-
-- `1000` - Normal closure
-- `1001` - Going away (page unload)
-- `1006` - Abnormal closure (network issue)
-- `1008` - Policy violation (rate limit)
-- `1009` - Message too large
-
-#### WebRTC Errors
-
-```javascript
-pc.onconnectionstatechange = () => {
-  switch (pc.connectionState) {
-    case "failed":
-      setStatus("Connection failed");
-      attemptICERestart();
-      break;
-    case "disconnected":
-      setStatus("Connection lost");
-      // Wait for reconnection
-      break;
-    case "closed":
-      setStatus("Connection closed");
-      cleanup();
-      break;
-  }
-};
-
-const attemptICERestart = async () => {
-  const offer = await pc.createOffer({ iceRestart: true });
-  await pc.setLocalDescription(offer);
-  ws.send(JSON.stringify({ type: "offer", payload: offer }));
-};
-```
-
-#### File Transfer Errors
-
-```javascript
-// FileReader errors
-reader.onerror = (error) => {
-  console.error("File read error:", error);
-  setStatus("Error reading file");
-  dataChannel.send(JSON.stringify({ type: "error", message: "Read failed" }));
-};
-
-// Data channel errors
-dataChannel.onerror = (error) => {
-  console.error("Data channel error:", error);
-  setStatus("Transfer error");
-  cleanup();
-};
-
-// Validation errors
-if (file.size > 5 * 1024 * 1024 * 1024) {
-  // 5 GB limit
-  setStatus("File too large (max 5 GB)");
-  return;
-}
-
-if (!file.type) {
-  console.warn("Unknown file type");
-  // Optionally block or warn user
-}
-```
-
-### Server-Side Errors
-
-```javascript
-ws.on("error", (error) => {
-  logger.error({ error }, "WebSocket error");
-});
-
-wss.on("error", (error) => {
-  logger.error({ error }, "WebSocket server error");
-});
-
-// Graceful shutdown
-process.on("SIGTERM", () => {
-  logger.info("SIGTERM received, closing server");
-
-  // Close all WebSocket connections
-  for (const room of rooms.values()) {
-    for (const client of room) {
-      client.close(1001, "Server shutting down");
-    }
-  }
-
-  server.close(() => {
-    logger.info("Server closed");
-    process.exit(0);
-  });
-});
-```
-
-### Error Recovery Strategies
-
-**1. Automatic Reconnection**
-
-```javascript
-const reconnect = () => {
-  if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-    reconnectAttempts++;
-    const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000);
-    setTimeout(() => joinRoom(roomCode), delay);
-  } else {
-    setStatus("Unable to reconnect");
-  }
-};
-```
-
-**2. State Recovery**
-
-```javascript
-// Save transfer state
-const saveState = () => {
-  sessionStorage.setItem(
-    "transferState",
-    JSON.stringify({
-      roomCode,
-      progress,
-      fileName: incomingMeta.current?.filename,
-    })
-  );
-};
-
-// Restore on reconnect
-const restoreState = () => {
-  const state = JSON.parse(sessionStorage.getItem("transferState"));
-  if (state) {
-    setRoomCode(state.roomCode);
-    // Attempt to resume transfer
-  }
-};
-```
-
-**3. User Notification**
-
-```javascript
-// Toast notifications for errors
-const showError = (message) => {
-  setError(message);
-  setTimeout(() => setError(null), 5000);
-};
-
-// Examples
-showError("Connection lost. Retrying...");
-showError("Transfer failed. Please try again.");
-showError("Peer disconnected.");
-```
+| Situation                            | What happens                                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Wrong, used or expired code          | Message in the dialog, and the user can try again                                               |
+| Server unreachable                   | "Couldn't reach the SwiftDrop server"                                                           |
+| No direct route between the devices  | Gives up after 30 seconds at most. A TURN server fixes this                                     |
+| Other tab closed or reloaded         | Noticed at once                                                                                 |
+| Other device crashed or lost network | Noticed once the browser reports the connection as failed, about 16 seconds in our tests        |
+| Connection lost during a transfer    | Both sides show "Transfer Failed". Transfers don't resume, but the file stays selected          |
+| Connection lost after a transfer     | The received file can still be downloaded                                                       |
+| File unreadable while sending        | Both sides are told                                                                             |
 
 ---
 
@@ -1647,16 +710,16 @@ npm start
 
 **Environment Variables:**
 
-```env
-PORT=3001  # Optional, defaults to 3001
-```
+See [server/README.md](server/README.md#configuration).
+
+Deploy the client and server together. They must speak the same version of the signaling protocol.
 
 ### Production Checklist
 
-- [ ] Use WSS (WebSocket Secure) for signaling
-- [ ] Enable CORS properly on server
-- [ ] Add rate limiting
-- [ ] Implement connection timeouts
+- [ ] Set `VITE_WS_SIGNALING_URL` to a `wss://` address
+- [ ] Set `ALLOWED_ORIGINS` and `TRUST_PROXY` on the server
+- [ ] Set up a TURN server for networks that block direct connections
+- [ ] Limit `connect-src` in `client/vercel.json` to your signaling server
 - [ ] Add monitoring/logging (Sentry, LogRocket)
 - [ ] Set up SSL/TLS certificates
 - [ ] Configure firewall rules (allow WebSocket ports)
@@ -1664,150 +727,6 @@ PORT=3001  # Optional, defaults to 3001
 - [ ] Test behind corporate firewalls
 - [ ] Add analytics (connection success rate, transfer speeds)
 - [ ] Create error dashboards
-
----
-
-## Appendix: Message Sequence Diagram
-
-### Complete End-to-End Flow
-
-```
-USER A (Host/Sender)          SIGNALING SERVER          USER B (Guest/Receiver)
-       │                              │                            │
-       ├─ Open browser               │                            ├─ Open browser
-       ├─ Load React app              │                            ├─ Load React app
-       │                              │                            │
-   ┌───┴─────────────────────────────────────────────────────────┴────┐
-   │ PHASE 1: ROOM CREATION & JOINING                                 │
-   └───┬─────────────────────────────────────────────────────────┬────┘
-       │                              │                            │
-       ├─ Click "Create Room"         │                            │
-       ├─ generateRoomCode()          │                            │
-       │  └─ "ABC123"                 │                            │
-       ├─ new WebSocket(URL) ─────────►                            │
-       ├─ ws.onopen                   │                            │
-       ├─ send({type:"join",          │                            │
-       │        room:"ABC123"}) ───────►                            │
-       │                              ├─ rooms.set("ABC123")       │
-       │                              ├─ broadcast({type:"members",│
-       │◄─────────────────────────────┤           payload:{count:1}}
-       │                              │                            │
-       ├─ Display "Room: ABC123"      │                            ├─ User enters "ABC123"
-       ├─ Display "Waiting..."        │                            ├─ Click "Join"
-       │                              │                            ├─ new WebSocket(URL) ───►
-       │                              │                            ├─ ws.onopen
-       │                              │                            ├─ send({type:"join",
-       │                              │◄───────────────────────────┤      room:"ABC123"})
-       │                              ├─ rooms.get("ABC123").add(ws2)
-       │                              ├─ broadcast({type:"members",
-       │◄─────────────────────────────┤           payload:{count:2}}
-       │                              ├───────────────────────────►│
-       │                              │                            │
-   ┌───┴─────────────────────────────────────────────────────────┴────┐
-   │ PHASE 2: WEBRTC HANDSHAKE                                        │
-   └───┬─────────────────────────────────────────────────────────┬────┘
-       │                              │                            │
-       ├─ Detect count=2 && isHost    │                            ├─ Detect count=2
-       ├─ preparePeer(true)           │                            │
-       │  ├─ new RTCPeerConnection()  │                            │
-       │  ├─ createDataChannel("file")│                            │
-       │  ├─ createOffer()            │                            │
-       │  └─ setLocalDescription()    │                            │
-       │     └─ ICE gathering starts  │                            │
-       │                              │                            │
-       ├─ send({type:"offer",         │                            │
-       │        payload:sdp}) ─────────►                            │
-       │                              ├─ broadcast ────────────────►│
-       │                              │                            ├─ preparePeer(false)
-       │                              │                            │  └─ new RTCPeerConnection()
-       │                              │                            ├─ setRemoteDescription(offer)
-       │                              │                            ├─ createAnswer()
-       │                              │                            ├─ setLocalDescription()
-       │                              │                            │  └─ ICE gathering starts
-       │                              │                            │
-       │                              │                            ├─ send({type:"answer",
-       │                              │◄───────────────────────────┤      payload:sdp})
-       │                              ├─ broadcast ───────────────►│
-       │◄─────────────────────────────┤                            │
-       ├─ setRemoteDescription(answer)│                            │
-       │                              │                            │
-   ┌───┴─────────────────────────────────────────────────────────┴────┐
-   │ PHASE 3: ICE CANDIDATE EXCHANGE                                  │
-   └───┬─────────────────────────────────────────────────────────┬────┘
-       │                              │                            │
-       ├─ onicecandidate ─────────────►                            │
-       │  └─ send({type:"ice",...})   ├─ broadcast ────────────────►│
-       │                              │                            ├─ addIceCandidate()
-       │                              │                            │
-       │                              │                            ├─ onicecandidate ──────►
-       │                              │◄───────────────────────────┤  └─ send({type:"ice"})
-       │                              ├─ broadcast ───────────────►│
-       │◄─────────────────────────────┤                            │
-       ├─ addIceCandidate()           │                            │
-       │                              │                            │
-       ├─ (repeat multiple times)     │                            ├─ (repeat multiple times)
-       │                              │                            │
-       │                              │                            ├─ ondatachannel fires
-       │                              │                            ├─ channel.onopen
-       ├─ channel.onopen              │                            ├─ setIsConnected(true)
-       ├─ setIsConnected(true)        │                            │
-       │                              │                            │
-       ├─ ✅ Data Channel Open        │                            ├─ ✅ Data Channel Open
-       │                              │                            │
-   ┌───┴─────────────────────────────────────────────────────────┴────┐
-   │ PHASE 4: FILE OFFER & ACCEPTANCE                                 │
-   └───┬─────────────────────────────────────────────────────────┬────┘
-       │                              │                            │
-       ├─ User selects file           │                            │
-       ├─ sendFile(file)              │                            │
-       │                              │                            │
-       ├─ channel.send({type:"file-offer",                         │
-       │                filename:"doc.pdf",                        │
-       │                size:1048576}) ═══════════════════════════►│
-       │                              │                            ├─ channel.onmessage
-       │                              │                            ├─ setIncomingFileOffer()
-       │                              │                            ├─ Show dialog:
-       │                              │                            │  "Accept doc.pdf (1 MB)?"
-       │                              │                            │
-       ├─ Wait for response...        │                            ├─ User clicks "Accept"
-       │                              │                            ├─ acceptFile()
-       │                              │                            │
-       │        ◄═══════════════════════════════════════════════════┤ channel.send({
-       │                              │                            │    type:"file-accept"})
-       ├─ channel.onmessage           │                            │
-       ├─ Execute pendingTransfer     │                            │
-       │                              │                            │
-   ┌───┴─────────────────────────────────────────────────────────┴────┐
-   │ PHASE 5: FILE TRANSFER (P2P - NO SERVER INVOLVEMENT)           │
-   └───┬─────────────────────────────────────────────────────────┬────┘
-       │                              │                            │
-       ├─ Send metadata ═══════════════════════════════════════════►│
-       │  {filename,size}             │                            ├─ incomingMeta.current set
-       │                              │                            │
-       ├─ Send chunk 1 ════════════════════════════════════════════►│
-       │  (ArrayBuffer 16KB)          │                            ├─ receiveBuffer.push()
-       ├─ setProgress(1%)             │                            ├─ setProgress(1%)
-       │                              │                            │
-       ├─ Send chunk 2 ════════════════════════════════════════════►│
-       ├─ setProgress(3%)             │                            ├─ setProgress(3%)
-       │                              │                            │
-       ├─ ... (continuing) ...        │                            ├─ ... (receiving) ...
-       │                              │                            │
-       ├─ Send final chunk ═══════════════════════════════════════►│
-       ├─ setProgress(99%)            │                            ├─ setProgress(99%)
-       │                              │                            │
-       ├─ Send {done:true} ═══════════════════════════════════════►│
-       │                              │                            ├─ new Blob(receiveBuffer)
-       │                              │                            ├─ URL.createObjectURL()
-       ├─ setProgress(100%)           │                            ├─ setReceivedFile()
-       ├─ setStatus("Complete")       │                            ├─ setProgress(100%)
-       │                              │                            ├─ Show "Download" button
-       │                              │                            │
-       │                              │                            ├─ User clicks "Download"
-       │                              │                            ├─ File saved to disk
-       │                              │                            │
-       └─ ✅ Transfer Complete        │                            └─ ✅ File Downloaded
-```
 
 ---
 
@@ -1830,7 +749,7 @@ USER A (Host/Sender)          SIGNALING SERVER          USER B (Guest/Receiver)
 
 ---
 
-**Document Version**: 1.0  
-**Last Updated**: 2025-12-11  
+**Document Version**: 2.0  
+**Last Updated**: 2026-12-27  
 **Project**: SwiftDrop-Web  
 **Repository**: https://github.com/sonalsai/SwiftDrop-Web

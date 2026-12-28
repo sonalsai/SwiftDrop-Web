@@ -1,6 +1,5 @@
 import { SendOutlined } from "@mui/icons-material";
 import { Box, Button, Typography } from "@mui/material";
-import PropTypes from "prop-types";
 
 const ConnectionArea = ({ onConnect }) => {
   return (
@@ -53,7 +52,7 @@ const ConnectionArea = ({ onConnect }) => {
           fontSize: "20px",
         }}
       >
-        Connect to Receiver
+        Connect to Sender
       </Typography>
 
       {/* Subtitle */}
@@ -66,7 +65,7 @@ const ConnectionArea = ({ onConnect }) => {
           maxWidth: "80%",
         }}
       >
-        Enter the connection code shared by the receiver to start the secure P2P
+        Enter the connection code shared by the sender to start the secure P2P
         session.
       </Typography>
 
@@ -96,14 +95,6 @@ const ConnectionArea = ({ onConnect }) => {
       </Button>
     </Box>
   );
-};
-
-ConnectionArea.propTypes = {
-  onConnect: PropTypes.func,
-};
-
-ConnectionArea.defaultProps = {
-  onConnect: () => console.log("Connect button clicked"),
 };
 
 export default ConnectionArea;
