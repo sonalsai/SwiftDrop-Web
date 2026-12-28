@@ -1,0 +1,39 @@
+{
+  "rules": {
+    "rooms": {
+      "$code": {
+        // Only the two people in the room. A missing room is refused too, so codes can't be probed.
+        ".read": "auth != null && (data.child('host').val() === auth.uid || data.child('guest').val() === auth.uid)",
+
+        // Open: a code that is free or older than 10 minutes. Close: either member, which retires the code.
+        ".write": "auth != null && (newData.exists() ? (!data.exists() || data.child('createdAt').val() < now - 600000) && newData.child('host').val() === auth.uid && !newData.child('guest').exists() : data.child('host').val() === auth.uid || data.child('guest').val() === auth.uid)",
+        ".validate": "$code.matches(/^[0-9A-Z]{6}$/) && newData.hasChildren(['host', 'createdAt'])",
+
+        "host": { ".validate": "newData.val() === auth.uid" },
+        "createdAt": { ".validate": "newData.val() === now" },
+
+        // The first person with the code takes the only seat.
+        "guest": {
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid && data.parent().child('createdAt').val() > now - 600000",
+          ".validate": "newData.isString()"
+        },
+
+        // Connection details, written once, up to 100 per side. Pairing needs about 10.
+        "fromHost": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && data.parent().parent().child('guest').exists() && data.parent().parent().child('host').val() === auth.uid",
+            ".validate": "$n.matches(/^[0-9][0-9]?$/) && newData.isString() && newData.val().length <= 10000"
+          }
+        },
+        "fromGuest": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && data.parent().parent().child('guest').val() === auth.uid",
+            ".validate": "$n.matches(/^[0-9][0-9]?$/) && newData.isString() && newData.val().length <= 10000"
+          }
+        },
+
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

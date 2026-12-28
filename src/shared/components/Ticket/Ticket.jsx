@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@mui/material";
 import CodeForm from "../CodeForm/CodeForm";
 import { formatSize, shortenName } from "../../format";
+import { CODE_LIFETIME_MS } from "../../webrtc/session";
 import "./Ticket.css";
-
-const CODE_LIFETIME_MS = 10 * 60 * 1000; // the server's roomTtlMs
 
 const Countdown = () => {
   const [ends] = useState(() => Date.now() + CODE_LIFETIME_MS);
@@ -305,7 +304,7 @@ const Ticket = ({
       return (
         <>
           <h2>{isHost ? "Getting your code" : "Connecting"}</h2>
-          <p>This can take up to a minute if the server was asleep.</p>
+          <p>This only takes a moment.</p>
         </>
       );
     }

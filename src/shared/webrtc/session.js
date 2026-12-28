@@ -1,26 +1,30 @@
 import { checkCode } from "./checkCode.js";
 import { createFileTransfer } from "./fileTransfer.js";
 
+const SERVER_TIMEOUT_MS = 15_000;
+export const CODE_LIFETIME_MS = 10 * 60_000; // also in database.rules.json
 const CONNECT_TIMEOUT_MS = 30_000;
-const SERVER_ERRORS = {
-  "not-found": "That code doesn't exist or was already used. Check it and try again.",
-  "rate-limited": "Too many wrong codes. Wait a minute and try again.",
-  expired: "Your code expired. Send the file again to get a new one.",
-};
+// TURN credentials must not go here: anyone could copy them from the page. See ARCHITECTURE.md.
+const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+
+const NO_SERVER = "Couldn't reach the SwiftDrop server. Try again in a moment.";
+const BAD_CODE = "That code doesn't exist or was already used. Check it and try again.";
+const EXPIRED = "Your code expired. Send the file again to get a new one.";
 
 // One connection to one other device, from code to disconnect. Never reused: start again with a new session.
 // Without a code we host: starting -> waiting -> connecting -> verifying -> connected.
 // With a code we join: starting -> connecting -> verifying -> connected.
-export const openSession = ({ url, code, onChange, onEnd, onOutgoing, onIncoming }) => {
+export const openSession = ({ code, onChange, onEnd, onOutgoing, onIncoming }) => {
   const isHost = !code;
-  const ws = new WebSocket(url);
-  let pc, channel, transfer, timer;
+  let room, pc, channel, transfer;
   let verified = false;
   let ended = false;
-  let queue = Promise.resolve();
+  let timer = setTimeout(() => end(NO_SERVER), SERVER_TIMEOUT_MS);
 
-  const signal = (message) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  const signal = (type, payload) => room?.then(({ send }) => send(JSON.stringify({ type, payload })));
+  const leaveRoom = () => {
+    room?.then(({ close }) => close(), () => {});
+    room = null;
   };
 
   const end = (error = null) => {
@@ -28,7 +32,7 @@ export const openSession = ({ url, code, onChange, onEnd, onOutgoing, onIncoming
     ended = true;
     clearTimeout(timer);
     transfer?.close();
-    ws.close();
+    leaveRoom();
     pc?.close();
     onEnd(error);
   };
@@ -40,7 +44,7 @@ export const openSession = ({ url, code, onChange, onEnd, onOutgoing, onIncoming
     transfer = createFileTransfer(channel, { onOutgoing, onIncoming });
     channel.onopen = () => {
       clearTimeout(timer);
-      ws.close(); // retires the code, so nobody else can use it
+      leaveRoom(); // retires the code, so nobody else can use it
       onChange({
         phase: "verifying",
         checkCode: checkCode(pc.localDescription.sdp, pc.remoteDescription.sdp),
@@ -57,12 +61,13 @@ export const openSession = ({ url, code, onChange, onEnd, onOutgoing, onIncoming
     };
   };
 
-  const connect = async (iceServers) => {
+  const connect = async () => {
     const unreachable = "Couldn't reach the other device. One of the networks may block direct connections.";
     onChange({ phase: "connecting" });
+    clearTimeout(timer);
     timer = setTimeout(() => end(unreachable), CONNECT_TIMEOUT_MS);
-    pc = new RTCPeerConnection({ iceServers });
-    pc.onicecandidate = ({ candidate }) => candidate && signal({ type: "ice", payload: candidate });
+    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    pc.onicecandidate = ({ candidate }) => candidate && signal("ice", candidate);
     pc.onconnectionstatechange = () => {
       if (pc.connectionState !== "failed") return;
       end(channel?.readyState === "open" ? "Lost the connection to the other device." : unreachable);
@@ -70,41 +75,56 @@ export const openSession = ({ url, code, onChange, onEnd, onOutgoing, onIncoming
     if (isHost) {
       attachChannel(pc.createDataChannel("file"));
       await pc.setLocalDescription();
-      signal({ type: "offer", payload: pc.localDescription });
+      signal("offer", pc.localDescription);
     } else {
       pc.ondatachannel = (event) => attachChannel(event.channel);
     }
   };
 
-  const handle = async ({ type, payload, room, iceServers, error }) => {
-    if (type === "created") {
-      onChange({ phase: "waiting", roomCode: room });
-    } else if (type === "joined" || type === "peer-joined") {
-      await connect(iceServers);
-    } else if (type === "offer" && !isHost) {
+  const handle = async ({ type, payload }) => {
+    if (type === "offer" && !isHost) {
       await pc.setRemoteDescription({ type: "offer", sdp: payload.sdp });
       await pc.setLocalDescription();
-      signal({ type: "answer", payload: pc.localDescription });
+      signal("answer", pc.localDescription);
     } else if (type === "answer" && isHost) {
       await pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
     } else if (type === "ice") {
       await pc.addIceCandidate(payload).catch((err) => console.warn("Ignored ICE candidate", err));
-    } else if (type === "peer-left") {
-      // Expected once both descriptions are exchanged: the other side hangs up as soon as it is connected.
-      if (!pc?.remoteDescription) end("The other device left.");
-    } else if (type === "error") {
-      end(SERVER_ERRORS[error] ?? "The server refused the connection.");
     }
   };
 
-  ws.onopen = () => signal(isHost ? { type: "create" } : { type: "join", room: code });
-  ws.onclose = () => {
-    if (channel?.readyState !== "open") end("Couldn't reach the SwiftDrop server. Try again in a moment.");
+  const start = async () => {
+    const { openRoom, signIn } = await import("./signaling.js");
+    const uid = await signIn();
+    if (ended) return;
+    room = openRoom({
+      uid,
+      code,
+      onGuest: () => next(connect),
+      onMessage: (text) => next(() => handle(JSON.parse(text))),
+      onClosed: () => {
+        if (!pc) end(NO_SERVER);
+        // Expected once both descriptions are exchanged: the other side leaves as soon as it is connected.
+        else if (!pc.remoteDescription) end("The other device left.");
+      },
+    });
+    const { code: roomCode } = await room;
+    if (ended) return;
+    if (!isHost) return connect();
+    clearTimeout(timer);
+    timer = setTimeout(() => end(EXPIRED), CODE_LIFETIME_MS);
+    onChange({ phase: "waiting", roomCode });
   };
+
+  let queue = start().catch((err) => {
+    if (!isHost && err.code === "PERMISSION_DENIED") return end(BAD_CODE);
+    console.error("Pairing failed", err);
+    end(NO_SERVER);
+  });
   // One at a time, so ICE candidates never overtake the offer or answer they belong to.
-  ws.onmessage = ({ data }) => {
+  const next = (task) => {
     queue = queue
-      .then(() => ended || handle(JSON.parse(data)))
+      .then(() => ended || task())
       .catch((err) => {
         console.error("Connecting failed", err);
         end("Couldn't connect to the other device.");

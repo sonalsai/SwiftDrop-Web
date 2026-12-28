@@ -1,18 +1,18 @@
 # SwiftDrop Web
 
-**SwiftDrop** is a modern, web-based file sharing application designed for high-speed, secure, and direct peer-to-peer file transfers. By leveraging WebRTC for data streaming and specific WebSocket signaling for connection establishment, SwiftDrop eliminates the need for third-party cloud storage for ephemeral sharing.
+**SwiftDrop** is a modern, web-based file sharing application designed for high-speed, secure, and direct peer-to-peer file transfers. Files go straight from one browser to the other over WebRTC and are never uploaded. There is no server to run: Firebase introduces the two browsers to each other, and then steps aside.
 
 ## 🚀 Features
 
 - **Peer-to-Peer Transfer**: Direct browser-to-browser file sharing using WebRTC.
-- **Real-time Connection**: Instant signaling via a custom WebSocket server.
+- **No Backend**: Two browsers find each other through Firebase Realtime Database, guarded by security rules.
 - **Single-Use Codes**: Share a 6-character code, then confirm a matching number on both screens before anything is sent.
 - **Modern UI/UX**: Built with Material UI v9 and React 19 for a sleek, responsive experience.
 - **Cross-Device**: Accessible from any modern web browser.
 
 ## 🛠️ Tech Stack
 
-**Client**
+**Website**
 
 - **Framework**: React 19
 - **Build Tool**: Vite 8
@@ -20,82 +20,92 @@
 - **Styling**: Material UI (MUI) v9, Emotion
 - **Real-time Protocol**: WebRTC
 
-**Server**
+**Pairing**
 
-- **Runtime**: Node.js
-- **WebSockets**: `ws` library
-- **Logging**: Pino (Pino-pretty in development)
+- **Database**: Firebase Realtime Database, with Anonymous sign-in
+- **Access control**: `database.rules.json`
+
+## 📂 Project Structure
+
+```
+├── public/                 # Browser tab and phone icons
+├── src/
+│   ├── core/               # Theme
+│   ├── layouts/            # Page frame with the navigation bar
+│   ├── modules/            # Pages: Home, History, Profile
+│   ├── routes/             # Addresses of the pages
+│   ├── shared/
+│   │   ├── components/     # Ticket, CodeForm, Navbar
+│   │   ├── hooks/          # useWebRTC: connects the logic to React
+│   │   └── webrtc/         # Pairing, connection and file transfer, with tests
+│   └── styles/             # Global styles
+├── database.rules.json     # Who may do what in Firebase, tested by database.rules.test.js
+└── vercel.json             # Hosting rewrites and security headers
+```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
 
 ## 📦 Installation
 
 You need Node.js 22.12 or newer.
 
-Clone the repository:
+Clone the repository and install the packages:
 
 ```bash
 git clone https://github.com/sonalsai/SwiftDrop-Web.git
 cd SwiftDrop-Web
-```
-
-### Server Setup
-
-Navigate to the server directory and install dependencies:
-
-```bash
-cd server
 npm install
 ```
 
-### Client Setup
+## 🔥 Firebase Setup
 
-Navigate to the client directory and install dependencies:
+The free Spark plan is enough.
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com).
+2. Create a **Realtime Database** in locked mode.
+3. In **Authentication > Sign-in method**, turn on **Anonymous**. Nothing else is needed.
+4. In **Project settings > Your apps**, add a web app.
+5. Copy `.env.example` to `.env` and fill in the app's settings:
+
+   | Variable                     | Value         |
+   | ---------------------------- | ------------- |
+   | `VITE_FIREBASE_API_KEY`      | `apiKey`      |
+   | `VITE_FIREBASE_DATABASE_URL` | `databaseURL` |
+
+   Both end up in the public page. That is how Firebase works: they identify the project, and the database rules protect it.
+
+6. Publish the security rules:
 
 ```bash
-cd ../client
-npm install
+npx firebase-tools deploy --only database --project your-project-id
 ```
+
+Until the rules are published, every code is refused.
+
+If your database address ends in `firebaseio.com` instead of `firebasedatabase.app`, change `connect-src` in `vercel.json` to match.
 
 ## 🚀 Running the Project
-
-Start the server and the client together from the project folder:
 
 ```bash
 ./start.sh
 ```
 
-It installs missing packages first. Open http://localhost:5173, and press `Ctrl+C` to stop both.
-
-To run them separately, use two terminals:
-
-### 1. Start Signaling Server
-
-```bash
-cd server
-npm run dev
-```
-
-_Runs on port 3001 by default._
-
-### 2. Start Client Application
-
-Open a new terminal:
-
-```bash
-cd client
-npm run dev
-```
-
-_The application will launch in your browser (usually at http://localhost:5173)._
-
-_In development the client uses `ws://localhost:3001` unless `client/.env` says otherwise. See `client/.env.example`._
+It installs missing packages first. Open http://localhost:5173, and press `Ctrl+C` to stop. `npm run dev` does the same.
 
 ## ✅ Tests
 
-Run `npm test` in `client` or `server`. CI runs the tests, lint, build and a dependency audit on every pull request.
+```bash
+npm test             # the app
+npm run test:rules   # the database rules, on a local emulator. Needs Java 25
+```
+
+CI runs both, plus `npm run lint`, `npm run build` and a dependency audit, on every pull request.
 
 ## 🚢 Deployment
 
-Deploy the client and server together, because they must speak the same version of the signaling protocol. Settings are described in [client/README.md](client/README.md#environment-variables) and [server/README.md](server/README.md#configuration).
+The website is a static site, hosted on Vercel. Set the two variables from [Firebase Setup](#-firebase-setup) in the Vercel project.
+
+Vercel doesn't publish the database rules. After changing `database.rules.json`, run the `deploy` command from [Firebase Setup](#-firebase-setup).
 
 ## 🤝 Contributing
 

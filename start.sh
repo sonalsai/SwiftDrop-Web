@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
-# Starts the server and the website together: ./start.sh
-# Ctrl+C stops both.
+# Starts the website: ./start.sh
 set -e
 cd "$(dirname "$0")"
 
-for app in server client; do
-  if [ ! -d "$app/node_modules" ]; then
-    echo "Installing packages in $app"
-    (cd "$app" && npm ci)
-  fi
-done
+if [ ! -d node_modules ]; then
+  echo "Installing packages"
+  npm ci
+fi
+if [ ! -f .env ]; then
+  echo ".env is missing: copy .env.example to .env and fill in the Firebase settings"
+  exit 1
+fi
 
-# When the website stops for any reason, stop the server too.
-trap 'trap "" TERM; kill 0; wait' EXIT
-
-(cd server && npm run dev) &
-cd client
-npm run dev
+exec npm run dev

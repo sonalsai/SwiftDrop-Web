@@ -1,5 +1,5 @@
 {
-  "name": "swiftdrop-web-client",
+  "name": "swiftdrop-web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,13 +8,15 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test \"src/**/*.test.js\"",
+    "test:rules": "npx -y firebase-tools@16.0.1 emulators:exec --only database --project demo-swiftdrop \"node --test database.rules.test.js\""
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource-variable/funnel-display": "^5.3.1",
     "@mui/material": "^9.6.0",
+    "firebase": "^13.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"

@@ -8,10 +8,9 @@
 - [Components Deep Dive](#components-deep-dive)
   - [Root Structure](#root-structure)
   - [Client Application](#client-application)
-  - [Server (Signaling Server)](#server-signaling-server)
+  - [Pairing (Firebase)](#pairing-firebase)
 - [Protocols & APIs](#protocols--apis)
   - [WebRTC](#webrtc)
-  - [WebSocket](#websocket)
   - [ICE, STUN, TURN](#ice-stun-turn)
   - [SDP (Session Description Protocol)](#sdp-session-description-protocol)
 - [Complete Workflow](#complete-workflow)
@@ -27,12 +26,12 @@
 
 ## System Overview
 
-**SwiftDrop-Web** is a peer-to-peer (P2P) file sharing application that enables direct browser-to-browser file transfers without uploading files to a server. It leverages WebRTC technology for P2P connections and uses a lightweight WebSocket signaling server for connection coordination.
+**SwiftDrop-Web** is a peer-to-peer (P2P) file sharing application that enables direct browser-to-browser file transfers without uploading files to a server. It uses WebRTC for the direct connection, and Firebase Realtime Database to introduce the two browsers to each other. There is no server of our own.
 
 ### Key Features
 
 - **Direct P2P File Transfer**: Files transfer directly between browsers
-- **No File Storage**: Files never touch the server (privacy-first)
+- **No File Storage**: Files are never uploaded anywhere (privacy-first)
 - **Single-Use Codes**: 6-character room codes, retired as soon as two devices connect
 - **Check Number**: The sender confirms who connected before anything is sent
 - **Real-time Progress**: Live transfer progress tracking
@@ -48,8 +47,8 @@
 └──────┬──────┘                      └──────┬──────┘
        │                                    │
        │   ┌──────────────────────────┐    │
-       ├───┤  WebSocket Signaling     │◄───┤
-       │   │  Server (Coordination)   │    │
+       ├───┤  Firebase Realtime DB    │◄───┤
+       │   │  (Introduction only)     │    │
        │   └──────────────────────────┘    │
        │                                    │
        │  ════════════════════════════════ │
@@ -70,25 +69,14 @@
   "ui_library": "Material UI 9.6",
   "styling": "@emotion/react + @emotion/styled",
   "routing": "react-router-dom 7.18",
-  "core_apis": ["WebRTC API", "WebSocket API", "File API"]
-}
-```
-
-### Server (Signaling)
-
-```json
-{
-  "runtime": "Node.js",
-  "websocket": "ws 8.23",
-  "logging": "pino 10.4 (pino-pretty 13.2 in development)",
-  "http": "Node.js built-in http module"
+  "pairing": "firebase 13.5 (Realtime Database, Anonymous sign-in)",
+  "core_apis": ["WebRTC API", "File API"]
 }
 ```
 
 ### Protocols
 
 - **WebRTC** (Real-Time Communication)
-- **WebSocket** (Signaling Channel)
 - **STUN** (NAT Traversal)
 - **ICE** (Interactive Connectivity Establishment)
 - **SDP** (Session Description Protocol)
@@ -101,37 +89,27 @@
 ### System Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                         ROOT PROJECT                            │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌──────────────────────┐         ┌─────────────────────────┐  │
-│  │                      │         │                         │  │
-│  │   CLIENT (Vite App)  │         │   SERVER (Node.js)      │  │
-│  │                      │         │                         │  │
-│  │  ┌────────────────┐  │         │  ┌──────────────────┐   │  │
-│  │  │   src/         │  │         │  │   index.js       │   │  │
-│  │  │   ├─ modules/  │  │         │  │   (WebSocket)    │   │  │
-│  │  │   ├─ shared/   │  │         │  └──────────────────┘   │  │
-│  │  │   ├─ layouts/  │  │         │                         │  │
-│  │  │   ├─ routes/   │  │         │  ┌──────────────────┐   │  │
-│  │  │   └─ styles/   │  │         │  │   Rooms Map      │   │  │
-│  │  └────────────────┘  │         │  │   code → members │   │  │
-│  │                      │         │  └──────────────────┘   │  │
-│  └──────────────────────┘         └─────────────────────────┘  │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────┐        ┌───────────────────────────────┐
+│  Vercel              │        │  Firebase                     │
+│  Static website      │        │  Realtime Database: rooms     │
+│  (dist/)             │        │  Anonymous sign-in            │
+└──────────┬───────────┘        │  database.rules.json          │
+           │ loads              └───────────────┬───────────────┘
+           ▼                                    │ pairing only
+     ┌───────────┐                              │
+     │ Browser A │◄─────────────────────────────┤
+     └─────┬─────┘                              │
+           ║ files, direct and encrypted        │
+     ┌─────╨─────┐                              │
+     │ Browser B │◄─────────────────────────────┘
+     └───────────┘
 
-External Services:
-┌─────────────────────────────────┐
-│  STUN: stun.l.google.com:19302  │  (Google STUN Server)
-└─────────────────────────────────┘
+STUN: stun.l.google.com:19302 (tells each browser its public address)
 ```
 
 ### Client Application Structure
 
 ```
-client/
 ├── src/
 │   ├── main.jsx                    # Application entry point
 │   ├── core/
@@ -149,7 +127,8 @@ client/
 │   │   ├── hooks/
 │   │   │   └── useWebRTC.js        # React state for the current session
 │   │   ├── webrtc/                 # ⭐ Core logic, no React
-│   │   │   ├── session.js          # Pairing, connection and disconnect
+│   │   │   ├── session.js          # One connection, from code to disconnect
+│   │   │   ├── signaling.js        # Pairing through Firebase
 │   │   │   ├── fileTransfer.js     # File protocol over the data channel
 │   │   │   └── checkCode.js        # Check number shown on both screens
 │   │   ├── format.js               # File sizes and long file names
@@ -170,21 +149,21 @@ client/
 
 ### Root Structure
 
-The root project contains two independent applications:
+One repository with one website, plus the rules for its database.
 
-#### `/client`
+#### Website (`src/`)
 
 - **Type**: Single Page Application (SPA)
 - **Purpose**: User interface for file sharing
-- **Deployment**: Static hosting (Vercel, Netlify, etc.)
+- **Deployment**: Static hosting on Vercel
 - **Environment**: Browser
 
-#### `/server`
+#### `database.rules.json`
 
-- **Type**: WebSocket signaling server
-- **Purpose**: Coordinate peer connections (NOT file transfer)
-- **Deployment**: Node.js hosting (Render, Railway, etc.)
-- **Environment**: Server-side Node.js
+- **Type**: Firebase security rules
+- **Purpose**: Decides who may open, join, read and close a room
+- **Deployment**: `npx firebase-tools deploy --only database`
+- **Tests**: `npm run test:rules`
 
 ---
 
@@ -209,7 +188,8 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 
 | File              | Responsibility                                                                                                                      |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `session.js`      | One connection to one device, from code to disconnect. Owns the WebSocket, the `RTCPeerConnection` and the timeout. Never reused.   |
+| `session.js`      | One connection to one device, from code to disconnect. Owns the `RTCPeerConnection` and the timeouts. Never reused.                 |
+| `signaling.js`    | Opens or joins a room in Firebase and passes messages through it. The only file that knows about Firebase. Loaded on demand.        |
 | `fileTransfer.js` | Offers, accepts, sends, receives and cancels files over the data channel. Treats everything from the peer as untrusted.             |
 | `checkCode.js`    | Derives the check number from the two certificate fingerprints.                                                                     |
 | `useWebRTC.js`    | Exposes the current session to React and ends it when the page closes.                                                              |
@@ -241,50 +221,48 @@ Nothing opens in a dialog. The barcode across both halves is the progress bar. W
 
 ---
 
-### Server (Signaling Server)
+### Pairing (Firebase)
 
-**File**: `server/index.js`
+**Files**: `src/shared/webrtc/signaling.js`, `database.rules.json`
 
-#### Purpose
+Two browsers can't find each other on their own. They meet in a short-lived database record, swap connection details, and leave. No file or file name ever goes through it.
 
-The server is a **lightweight signaling server** that:
-
-1. ✅ Manages WebSocket connections
-2. ✅ Maintains room memberships
-3. ✅ Relays signaling messages (SDP, ICE)
-4. ❌ **Does NOT** handle file transfers
-5. ❌ **Does NOT** store any file data
-
-#### State
+#### A room
 
 ```javascript
-rooms; // code -> { members: [host, guest?], timer }
-clients; // IP address -> { open, failedJoins, windowEnds }
+rooms: {
+  "K7P2QX": {              // the code
+    host: "uid",           // anonymous account of the sender
+    createdAt: 1798444155762, // server time
+    guest: "uid",          // the first person who enters the code
+    fromHost: { 0: "…", 1: "…" },  // JSON text, see Message Flow
+    fromGuest: { 0: "…" },
+  },
+}
 ```
 
-Both live in memory, so run a single instance. Several instances would need shared storage.
+#### Lifecycle
 
-#### Lifecycle of a room
+1. The host signs in anonymously, picks a random code and writes the room.
+2. The guest signs in and writes their id to `guest`. The rules allow that once, within 10 minutes.
+3. Each side writes messages to its own list and listens to the other's.
+4. Both leave as soon as the data channel opens. Firebase deletes the room when either side leaves or drops off (`onDisconnect`), so a used code is dead within moments.
 
-1. The host sends `create`. The server picks an unused random code and starts a 10-minute timer.
-2. A guest sends `join` with the code. The room is now full, and both sides get `iceServers`.
-3. The server relays `offer`, `answer` and `ice` between the two members only.
-4. When either side leaves, the room is deleted and the other side gets `peer-left`. Clients leave as soon as the data channel opens, so a used code is dead within moments.
+#### What the rules enforce
 
-#### Limits
+| Rule                                                    | Why                                                         |
+| ------------------------------------------------------- | ----------------------------------------------------------- |
+| Only the two members can read a room                    | Connection details contain IP addresses                     |
+| A missing, full or expired code gives the same refusal  | Guessing reveals nothing                                    |
+| One guest, once                                         | A third person can't join                                   |
+| Each side writes only its own messages, and only once   | Nobody can pose as the other side                           |
+| 100 messages per side, 10,000 characters each           | Pairing needs about 10, so a room stays small               |
+| Either member can delete the room, nobody else          |                                                             |
+| A code older than 10 minutes can be reused              | A room left behind never blocks a code                      |
 
-| Limit                           | Default    | When exceeded                      |
-| ------------------------------- | ---------- | ---------------------------------- |
-| Message size                    | 64 KB      | Connection closed (1009)           |
-| Messages per connection         | 200        | Connection closed (1008)           |
-| Malformed or unknown message    | none       | Connection closed (1008)           |
-| Open connections per IP address | 30         | HTTP 429                           |
-| Open connections in total       | 5000       | HTTP 429                           |
-| Wrong codes per IP address      | 10 / min   | `rate-limited` error               |
-| Unused code                     | 10 minutes | `expired` error, connection closed |
-| No reply to a ping              | 30 seconds | Connection dropped                 |
+#### Free plan limits
 
-They are set in `DEFAULTS` in `server/index.js`. An IPv6 /64 network counts as one address.
+The Spark plan allows 100 connections at once, 1 GB stored and 10 GB downloaded a month. Browsers stay connected only while pairing, so that is about 50 pairs at the same moment. When a monthly limit is passed, Firebase stops the database until the next month instead of charging.
 
 ---
 
@@ -301,7 +279,7 @@ They are set in `DEFAULTS` in `server/index.js`. An IPv6 /64 network counts as o
 The main WebRTC interface representing a connection between peers.
 
 ```javascript
-pc = new RTCPeerConnection({ iceServers }); // iceServers comes from the signaling server
+pc = new RTCPeerConnection({ iceServers: ICE_SERVERS }); // ICE_SERVERS is in session.js
 ```
 
 **Configuration:**
@@ -376,14 +354,6 @@ channel.send("string message"); // String
 channel.send(JSON.stringify({ type: "data" })); // JSON
 channel.send(arrayBuffer); // Binary (file chunks)
 ```
-
----
-
-### WebSocket
-
-**WebSocket** provides full-duplex communication channel over a single TCP connection.
-
-SwiftDrop uses it only to pair two browsers. The client opens it in `session.js` and closes it as soon as the data channel is open. All messages are JSON and are listed under [Message Flow & Signaling](#message-flow--signaling).
 
 ---
 
@@ -483,7 +453,7 @@ STUN ──► Browser
 }
 ```
 
-⚠️ **Note**: SwiftDrop uses only STUN until you provide a TURN server, either hosted or self-hosted. Set `TURN_URLS` and `TURN_SECRET` on the signaling server, which then gives each pair credentials that expire after 6 hours. This is the scheme behind coturn's `use-auth-secret` option. Never put fixed TURN credentials in the client: anyone could copy them from the page.
+⚠️ **Note**: SwiftDrop uses only STUN. To add TURN, create a small server function (on Vercel, for example) that hands out credentials which expire within hours, and fetch them in `session.js`. This is the scheme behind coturn's `use-auth-secret` option. Never put fixed TURN credentials in the client: anyone could copy them from the page.
 
 ---
 
@@ -497,11 +467,11 @@ STUN ──► Browser
 Sender                           Receiver
   ├─ createOffer()
   ├─ setLocalDescription(offer)
-  ├─ send offer via WebSocket ──►│
+  ├─ send offer via Firebase ───►│
   │                               ├─ setRemoteDescription(offer)
   │                               ├─ createAnswer()
   │                               ├─ setLocalDescription(answer)
-  │◄── send answer via WebSocket─┤
+  │◄── send answer via Firebase ─┤
   ├─ setRemoteDescription(answer)
   │
   └─ Connection established
@@ -539,20 +509,20 @@ Sender                           Receiver
 ### Connection Establishment
 
 ```
-HOST (sender)                  SIGNALING SERVER                GUEST (receiver)
+HOST (sender)                      FIREBASE                    GUEST (receiver)
      │                                │                               │
-     ├─ create ──────────────────────►│                               │
-     │◄───────────── created { room } ┤                               │
+     ├─ writes rooms/CODE ───────────►│                               │
      │  shows the code                │                               │
-     │                                │◄────────────── join { room } ─┤
-     │◄── peer-joined { iceServers } ─┼─ joined { iceServers } ──────►│
+     │                                │◄──────── writes guest: uid ───┤
+     │◄───────── guest has joined ────┤                               │
      │                                │                               │
      ├─ offer ────────────────────────┼──────────────────────────────►│
      │◄───────────────────────────────┼────────────────────── answer ─┤
      │◄─ ice ─────────────────────────┼───────────────────────── ice ►│
      │                                │                               │
      │◄══════════════ data channel open (direct, encrypted) ═════════►│
-     ├─ closes WebSocket              │              closes WebSocket ┤
+     ├─ leaves Firebase               │              leaves Firebase ─┤
+     │                                │  room deleted                 │
      │                                                                │
      │  both screens show the same check number                       │
      ├─ "It matches" ═══════════════ verified ═══════════════════════►│
@@ -580,22 +550,17 @@ SENDER                                                          RECEIVER
 
 ## Message Flow & Signaling
 
-### Signaling Messages (via WebSocket)
+### Pairing Messages (via Firebase)
 
-| Message       | Direction                | Fields                                                  |
-| ------------- | ------------------------ | ------------------------------------------------------- |
-| `create`      | Host → server            |                                                         |
-| `created`     | Server → host            | `room`                                                  |
-| `join`        | Guest → server           | `room`                                                  |
-| `joined`      | Server → guest           | `iceServers`                                            |
-| `peer-joined` | Server → host            | `iceServers`                                            |
-| `offer`       | Host → guest, relayed    | `payload`: session description                          |
-| `answer`      | Guest → host, relayed    | `payload`: session description                          |
-| `ice`         | Both ways, relayed       | `payload`: ICE candidate                                |
-| `peer-left`   | Server → remaining peer  |                                                         |
-| `error`       | Server → client          | `error`: `not-found`, `rate-limited` or `expired`       |
+Each is a JSON text `{ type, payload }` in `fromHost` or `fromGuest`, numbered from 0.
 
-A full room answers `not-found`, the same as a missing one, so guessing codes reveals nothing.
+| Message  | Direction     | `payload`           |
+| -------- | ------------- | ------------------- |
+| `offer`  | Host → guest  | Session description |
+| `answer` | Guest → host  | Session description |
+| `ice`    | Both ways     | ICE candidate       |
+
+Everything else is a change to the room itself: `guest` appears when someone joins, and the room disappears when someone leaves.
 
 ### Data Channel Messages (Direct P2P)
 
@@ -618,21 +583,20 @@ A full room answers `not-found`, the same as a missing one, so guessing codes re
 
 | Risk                                     | Protection                                                                                                                                   |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server reads files                       | Files go directly between browsers, encrypted with DTLS                                                                                      |
-| Someone guesses a code                   | Random single-use codes that expire, limits on wrong guesses, and the check number: the sender must confirm it before anything is sent       |
-| A third person joins                     | Rooms hold two clients. Others are told the code doesn't exist                                                                               |
+| Firebase reads files                     | Files go directly between browsers, encrypted with DTLS                                                                                      |
+| Someone guesses a code                   | 2 billion random single-use codes that expire, and the check number: the sender must confirm it before anything is sent                      |
+| A third person joins                     | The rules allow one guest. Others are told the code doesn't exist                                                                            |
 | Peer pushes unwanted data                | Data is ignored unless the user accepted that file. Transfers that are too long or too short are discarded                                   |
 | Disguised file names                     | Path separators, control characters and text-direction overrides are replaced                                                                |
-| Malformed messages or floods             | Invalid clients are dropped without affecting others. See [Limits](#limits)                                                                  |
-| Other websites using the server          | `ALLOWED_ORIGINS`                                                                                                                            |
-| Script injection, framing                | Content Security Policy and related headers in `client/vercel.json`                                                                          |
+| Someone reads or changes another room    | The rules in `database.rules.json`                                                                                                           |
+| Script injection, framing                | Content Security Policy and related headers in `vercel.json`                                                                             |
 
 ### What it does not protect against
 
-- **A malicious signaling server.** It could place itself between the two devices. The six-digit check number is too short to reliably expose a determined attacker who controls the server.
+- **A compromised Firebase project.** Whoever controls it could place themselves between the two devices. The six-digit check number is too short to reliably expose a determined attacker there.
 - **Harmful files.** Contents are not scanned. Only accept files from people you trust.
-- **Exposed IP addresses.** Direct connections reveal each device's IP address to the other, and to the STUN server.
-- **Distributed attacks.** Limits apply per IP address, so large attacks need protection from the hosting provider.
+- **Exposed IP addresses.** Direct connections reveal each device's IP address to the other, and to Google through STUN and Firebase.
+- **Floods and repeated guessing.** Database rules can't count attempts per visitor, so one person could try many codes or use up the free limits. If that happens, turn on [App Check](https://firebase.google.com/docs/app-check), which keeps scripts out.
 
 ---
 
@@ -649,7 +613,7 @@ A full room answers `not-found`, the same as a missing one, so guessing codes re
 | Situation                            | What happens                                                                                    |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | Wrong, used or expired code          | Message under the code, and the user can try again                                              |
-| Server unreachable                   | "Couldn't reach the SwiftDrop server"                                                           |
+| Firebase unreachable                 | "Couldn't reach the SwiftDrop server", after 15 seconds at most                                 |
 | No direct route between the devices  | Gives up after 30 seconds at most. A TURN server fixes this                                     |
 | Other tab closed or reloaded         | Noticed at once                                                                                 |
 | Other device crashed or lost network | Noticed once the browser reports the connection as failed, about 16 seconds in our tests        |
@@ -673,50 +637,32 @@ A full room answers `not-found`, the same as a missing one, so guessing codes re
 **Build:**
 
 ```bash
-cd client
 npm run build
-# Creates client/dist/ folder
+# Creates the dist/ folder
 ```
 
 **Environment Variables:**
 
 ```env
-VITE_WS_SIGNALING_URL=wss://your-signaling-server.com
+VITE_FIREBASE_API_KEY=your-web-api-key
+VITE_FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
 ```
 
-### Server Deployment
-
-**Recommended Platforms:**
-
-- **Render** (current)
-- Railway
-- Fly.io
-- Heroku
-- Google Cloud Run
-
-**Start:**
+### Database Rules
 
 ```bash
-cd server
-npm start
-# Runs: node index.js
+npx firebase-tools deploy --only database --project your-project-id
 ```
 
-**Environment Variables:**
-
-See [server/README.md](server/README.md#configuration).
-
-Deploy the client and server together. They must speak the same version of the signaling protocol.
+Publish the rules whenever `database.rules.json` changes. Vercel doesn't do this.
 
 ### Production Checklist
 
-- [ ] Set `VITE_WS_SIGNALING_URL` to a `wss://` address
-- [ ] Set `ALLOWED_ORIGINS` and `TRUST_PROXY` on the server
+- [ ] Set `VITE_FIREBASE_API_KEY` and `VITE_FIREBASE_DATABASE_URL`
+- [ ] Publish `database.rules.json`, and turn on Anonymous sign-in only
 - [ ] Set up a TURN server for networks that block direct connections
-- [ ] Limit `connect-src` in `client/vercel.json` to your signaling server
+- [ ] Turn on App Check if the free limits are being abused
 - [ ] Add monitoring/logging (Sentry, LogRocket)
-- [ ] Set up SSL/TLS certificates
-- [ ] Configure firewall rules (allow WebSocket ports)
 - [ ] Test across different networks (3G, 4G, WiFi, VPN)
 - [ ] Test behind corporate firewalls
 - [ ] Add analytics (connection success rate, transfer speeds)
@@ -743,7 +689,7 @@ Deploy the client and server together. They must speak the same version of the s
 
 ---
 
-**Document Version**: 2.0  
-**Last Updated**: 2026-12-27  
+**Document Version**: 3.0  
+**Last Updated**: 2026-12-28  
 **Project**: SwiftDrop-Web  
 **Repository**: https://github.com/sonalsai/SwiftDrop-Web

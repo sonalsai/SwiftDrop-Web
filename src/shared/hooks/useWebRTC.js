@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openSession } from "../webrtc/session";
 
-const SIGNALING_URL =
-  import.meta.env.VITE_WS_SIGNALING_URL || (import.meta.env.DEV ? "ws://localhost:3001" : "");
+const IS_CONFIGURED = import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_DATABASE_URL;
 
 const IDLE = { phase: "idle", isHost: false, roomCode: null, checkCode: null, error: null };
 
@@ -14,24 +13,18 @@ export const useWebRTC = () => {
 
   const start = (code) => {
     session.current?.end();
-    if (!SIGNALING_URL) {
-      setConnection({ ...IDLE, error: "SwiftDrop isn't configured: VITE_WS_SIGNALING_URL is missing." });
+    if (!IS_CONFIGURED) {
+      setConnection({ ...IDLE, error: "SwiftDrop isn't configured: the Firebase settings are missing." });
       return;
     }
     setConnection({ ...IDLE, phase: "starting", isHost: !code });
-    try {
-      session.current = openSession({
-        url: SIGNALING_URL,
-        code,
-        onChange: (changes) => setConnection((current) => ({ ...current, ...changes })),
-        onEnd: (error) => setConnection({ ...IDLE, error }),
-        onOutgoing: setOutgoing,
-        onIncoming: setIncoming,
-      });
-    } catch (error) {
-      console.error("Invalid signaling URL", error);
-      setConnection({ ...IDLE, error: "SwiftDrop isn't configured correctly: the server address is invalid." });
-    }
+    session.current = openSession({
+      code,
+      onChange: (changes) => setConnection((current) => ({ ...current, ...changes })),
+      onEnd: (error) => setConnection({ ...IDLE, error }),
+      onOutgoing: setOutgoing,
+      onIncoming: setIncoming,
+    });
   };
 
   const disconnect = useCallback(() => {
@@ -51,15 +44,6 @@ export const useWebRTC = () => {
       window.removeEventListener("pagehide", leave);
       unmount();
     };
-  }, []);
-
-  // Keep the signaling server awake (Render free tier) while the page is open
-  useEffect(() => {
-    if (!SIGNALING_URL) return;
-    const ping = () => fetch(SIGNALING_URL.replace(/^ws/, "http")).catch(() => {});
-    ping();
-    const interval = setInterval(ping, 30000);
-    return () => clearInterval(interval);
   }, []);
 
   return {
