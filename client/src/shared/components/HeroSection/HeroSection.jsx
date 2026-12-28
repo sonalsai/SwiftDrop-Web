@@ -1,5 +1,4 @@
 import { Box, Typography } from "@mui/material";
-import PropTypes from "prop-types";
 
 const HeroSection = ({ title, subtitle }) => {
   return (
@@ -41,11 +40,6 @@ const HeroSection = ({ title, subtitle }) => {
       </Typography>
     </Box>
   );
-};
-
-HeroSection.propTypes = {
-  title: PropTypes.string.isRequired,
-  subtitle: PropTypes.string.isRequired,
 };
 
 export default HeroSection;

@@ -1,18 +1,9 @@
 import {
-  CheckCircleOutline,
   FileUploadOutlined,
   CloudUploadOutlined,
   Close,
 } from "@mui/icons-material";
-import {
-  Box,
-  Button,
-  Typography,
-  Paper,
-  Chip,
-  IconButton,
-} from "@mui/material";
-import PropTypes from "prop-types";
+import { Box, Button, Typography, Paper, Chip } from "@mui/material";
 
 const FileUploadZone = ({
   isDragging,
@@ -205,17 +196,6 @@ const FileUploadZone = ({
       </Box>
     </Paper>
   );
-};
-
-FileUploadZone.propTypes = {
-  isDragging: PropTypes.bool.isRequired,
-  selectedFile: PropTypes.object,
-  onDragEnter: PropTypes.func.isRequired,
-  onDragLeave: PropTypes.func.isRequired,
-  onDrop: PropTypes.func.isRequired,
-  onFileSelect: PropTypes.func.isRequired,
-  onSendFile: PropTypes.func.isRequired,
-  onRemoveFile: PropTypes.func.isRequired, // ⬅ NEW
 };
 
 export default FileUploadZone;

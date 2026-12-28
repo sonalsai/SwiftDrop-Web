@@ -1,4 +1,3 @@
-import React from "react";
 import {
   Dialog,
   DialogTitle,
@@ -11,44 +10,47 @@ import {
   IconButton,
 } from "@mui/material";
 import { CloudUpload, CheckCircle, Error, Close } from "@mui/icons-material";
-import PropTypes from "prop-types";
+
+const TITLES = {
+  waiting: "Waiting for Acceptance...",
+  sending: "Sending File...",
+  completed: "File Sent!",
+  rejected: "Transfer Rejected",
+  failed: "Transfer Failed",
+};
 
 const SendDialog = ({
-  open,
   fileName,
   progress,
-  status, // 'waiting', 'sending', 'completed', 'rejected'
+  status, // a key of TITLES
+  message,
   onClose,
 }) => {
+  const isActive = status === "waiting" || status === "sending";
+
   return (
     <Dialog
-      open={open}
-      onClose={(event, reason) => {
-        if (reason !== "backdropClick" && reason !== "escape") {
-          onClose();
-        }
-      }}
-      PaperProps={{
-        sx: {
-          borderRadius: "24px",
-          padding: "16px",
-          width: "100%",
-          maxWidth: "400px",
-          textAlign: "center",
+      open
+      slotProps={{
+        paper: {
+          sx: {
+            borderRadius: "24px",
+            padding: "16px",
+            width: "100%",
+            maxWidth: "400px",
+            textAlign: "center",
+          },
         },
       }}
     >
       <Box sx={{ position: "absolute", right: 16, top: 16 }}>
-        <IconButton onClick={onClose}>
+        <IconButton onClick={onClose} aria-label={isActive ? "Cancel" : "Close"}>
           <Close />
         </IconButton>
       </Box>
 
       <DialogTitle sx={{ fontWeight: "bold", pb: 1, mt: 2 }}>
-        {status === "waiting" && "Waiting for Acceptance..."}
-        {status === "sending" && "Sending File..."}
-        {status === "completed" && "File Sent!"}
-        {status === "rejected" && "Transfer Rejected"}
+        {TITLES[status]}
       </DialogTitle>
 
       <DialogContent
@@ -74,23 +76,22 @@ const SendDialog = ({
         >
           {status === "completed" ? (
             <CheckCircle sx={{ fontSize: 48, color: "success.main" }} />
-          ) : status === "rejected" ? (
-            <Error sx={{ fontSize: 48, color: "error.main" }} />
-          ) : (
+          ) : isActive ? (
             <CloudUpload sx={{ fontSize: 48, color: "primary.main" }} />
+          ) : (
+            <Error sx={{ fontSize: 48, color: "error.main" }} />
           )}
         </Box>
 
-        <Box textAlign="center">
+        <Box sx={{ textAlign: "center" }}>
           <Typography
             variant="h6"
             sx={{ fontSize: "1.1rem", wordBreak: "break-all" }}
           >
-            {fileName || "Unknown File"}
+            {fileName}
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {status === "waiting" && "Waiting for peer to accept..."}
-            {status === "rejected" && "Peer declined the file."}
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            {status === "waiting" ? "Waiting for peer to accept..." : message}
           </Typography>
         </Box>
 
@@ -99,16 +100,17 @@ const SendDialog = ({
             <Box
               sx={{ display: "flex", justifyContent: "space-between", mb: 0.5 }}
             >
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {status === "sending" ? "Uploading..." : "Completed"}
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {progress}%
               </Typography>
             </Box>
             <LinearProgress
               variant="determinate"
               value={progress}
+              aria-label="Sending progress"
               sx={{
                 height: 8,
                 borderRadius: 4,
@@ -124,19 +126,11 @@ const SendDialog = ({
 
       <DialogActions sx={{ justifyContent: "center", pb: 2 }}>
         <Button onClick={onClose} color="inherit" sx={{ borderRadius: "12px" }}>
-          Close
+          {isActive ? "Cancel" : "Close"}
         </Button>
       </DialogActions>
     </Dialog>
   );
-};
-
-SendDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  fileName: PropTypes.string,
-  progress: PropTypes.number,
-  status: PropTypes.oneOf(["waiting", "sending", "completed", "rejected"]),
-  onClose: PropTypes.func.isRequired,
 };
 
 export default SendDialog;

@@ -1,4 +1,3 @@
-import React from "react";
 import {
   Dialog,
   DialogTitle,
@@ -16,57 +15,66 @@ import {
   Cancel,
   CheckCircle,
   Close,
+  Error,
 } from "@mui/icons-material";
-import PropTypes from "prop-types";
+
+const TITLES = {
+  request: "Incoming File Request",
+  receiving: "Receiving File...",
+  completed: "File Received!",
+  failed: "Transfer Failed",
+};
+
+const formatSize = (bytes) => {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+};
 
 const ReceiveDialog = ({
-  open,
   fileName,
   fileSize,
   progress,
-  status, // 'request', 'receiving', 'completed'
+  status, // a key of TITLES
+  message,
   onAccept,
-  onReject,
   onDownload,
-  onClose,
+  onClose, // also declines a request and cancels a transfer
 }) => {
-  const formatSize = (bytes) => {
-    if (bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB", "TB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-  };
-
   return (
     <Dialog
-      open={open}
-      onClose={(event, reason) => {
-        if (reason !== "backdropClick" && reason !== "escape") {
-          // Prevent closing by clicking outside if receiving
-          onClose();
-        }
-      }}
-      PaperProps={{
-        sx: {
-          borderRadius: "24px",
-          padding: "16px",
-          width: "100%",
-          maxWidth: "400px",
-          textAlign: "center",
+      open
+      slotProps={{
+        paper: {
+          sx: {
+            borderRadius: "24px",
+            padding: "16px",
+            width: "100%",
+            maxWidth: "400px",
+            textAlign: "center",
+          },
         },
       }}
     >
       <Box sx={{ position: "absolute", right: 16, top: 16 }}>
-        <IconButton onClick={onClose}>
+        <IconButton
+          onClick={onClose}
+          aria-label={
+            status === "request"
+              ? "Decline"
+              : status === "receiving"
+              ? "Cancel"
+              : "Close"
+          }
+        >
           <Close />
         </IconButton>
       </Box>
 
       <DialogTitle sx={{ fontWeight: "bold", pb: 1, mt: 2 }}>
-        {status === "request" && "Incoming File Request"}
-        {status === "receiving" && "Receiving File..."}
-        {status === "completed" && "File Received!"}
+        {TITLES[status]}
       </DialogTitle>
 
       <DialogContent
@@ -92,20 +100,22 @@ const ReceiveDialog = ({
         >
           {status === "completed" ? (
             <CheckCircle sx={{ fontSize: 48, color: "success.main" }} />
+          ) : status === "failed" ? (
+            <Error sx={{ fontSize: 48, color: "error.main" }} />
           ) : (
             <InsertDriveFile sx={{ fontSize: 48, color: "primary.main" }} />
           )}
         </Box>
 
-        <Box textAlign="center">
+        <Box sx={{ textAlign: "center" }}>
           <Typography
             variant="h6"
             sx={{ fontSize: "1.1rem", wordBreak: "break-all" }}
           >
-            {fileName || "Unknown File"}
+            {fileName}
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {fileSize ? formatSize(fileSize) : "Size unknown"}
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            {message ?? formatSize(fileSize)}
           </Typography>
         </Box>
 
@@ -114,16 +124,17 @@ const ReceiveDialog = ({
             <Box
               sx={{ display: "flex", justifyContent: "space-between", mb: 0.5 }}
             >
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {status === "receiving" ? "Downloading..." : "Completed"}
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 {progress}%
               </Typography>
             </Box>
             <LinearProgress
               variant="determinate"
               value={progress}
+              aria-label="Receiving progress"
               sx={{
                 height: 8,
                 borderRadius: 4,
@@ -158,7 +169,7 @@ const ReceiveDialog = ({
               variant="outlined"
               color="error"
               startIcon={<Cancel />}
-              onClick={onReject}
+              onClick={onClose}
               sx={{ borderRadius: "12px", px: 3 }}
             >
               Decline
@@ -206,26 +217,14 @@ const ReceiveDialog = ({
           </Box>
         )}
 
-        {status === "receiving" && (
-          <Button variant="text" disabled>
-            Please wait...
+        {(status === "receiving" || status === "failed") && (
+          <Button variant="text" color="inherit" onClick={onClose}>
+            {status === "receiving" ? "Cancel" : "Close"}
           </Button>
         )}
       </DialogActions>
     </Dialog>
   );
-};
-
-ReceiveDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  fileName: PropTypes.string,
-  fileSize: PropTypes.number,
-  progress: PropTypes.number,
-  status: PropTypes.oneOf(["request", "receiving", "completed"]),
-  onAccept: PropTypes.func,
-  onReject: PropTypes.func,
-  onDownload: PropTypes.func,
-  onClose: PropTypes.func,
 };
 
 export default ReceiveDialog;
